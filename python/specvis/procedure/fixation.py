@@ -258,7 +258,8 @@ class FixationMonitor:
         raise NotImplementedError
 
     def cal_compute(self) -> dict:
-        """Compute and apply the calibration: {"ok": bool, "status": str, "points": n}."""
+        """Compute and apply the calibration: {"ok": bool, "status": str, "points": n,
+        "cal_points": Tobii's result per point (tobii_calibration_points), or []}."""
         raise NotImplementedError
 
     def cal_leave(self) -> None:
@@ -363,6 +364,28 @@ def tobii_calibration_ok(tr, status, eye) -> bool:
     if eye is not None and eye == getattr(tr, "SELECTED_EYE_RIGHT", object()):
         return status == getattr(tr, "CALIBRATION_STATUS_SUCCESS_RIGHT_EYE", object())
     return False
+
+
+def tobii_calibration_points(tr, res) -> list:
+    """Tobii's calibration result, per point (what its calibration plot draws): where the
+    target was, and for each eye the mean of the samples the tracker used there, as
+    display-area fractions (top-left 0,0): {"x", "y", "left": [x, y, used, total] or None,
+    "right": ...}. The same rule as calibration_points in tools/tobii_bridge.py; tests
+    check both."""
+    used_flag = getattr(tr, "VALIDITY_VALID_AND_USED", "validity_valid_and_used")
+    out = []
+    for point in getattr(res, "calibration_points", None) or ():
+        x, y = point.position_on_display_area
+        row = {"x": round(float(x), 4), "y": round(float(y), 4)}
+        samples = list(point.calibration_samples)
+        for side in ("left", "right"):
+            used = [getattr(s, side + "_eye") for s in samples]
+            used = [e.position_on_display_area for e in used if e.validity == used_flag]
+            row[side] = ([round(sum(u[0] for u in used) / len(used), 4),
+                          round(sum(u[1] for u in used) / len(used), 4), len(used), len(samples)]
+                         if used else None)
+        out.append(row)
+    return out
 
 
 class TobiiMonitor(FixationMonitor):
@@ -631,10 +654,12 @@ class TobiiMonitor(FixationMonitor):
         if getattr(self, "_sock", None) is not None:
             r = self._cmd("cal_compute", timeout_s=30.0)
             return dict(ok=bool(r.get("ok")), status=r.get("status", r.get("error", "")),
-                        points=r.get("points", 0), mode=mode)
+                        points=r.get("points", 0), mode=mode,
+                        cal_points=r.get("cal_points") or [])
         res = self._calib.compute_and_apply()
         return dict(ok=tobii_calibration_ok(self._tr, res.status, getattr(self, "_cal_eye", None)),
-                    status=str(res.status), points=len(res.calibration_points), mode=mode)
+                    status=str(res.status), points=len(res.calibration_points), mode=mode,
+                    cal_points=tobii_calibration_points(self._tr, res))
 
     def cal_leave(self) -> None:
         if getattr(self, "_sock", None) is not None:

@@ -59,6 +59,20 @@ class FakeSDK:
     CALIBRATION_STATUS_SUCCESS_RIGHT_EYE = "calibration_status_success_right_eye"
     CALIBRATION_STATUS_FAILURE = "calibration_status_failure"
     SELECTED_EYE_LEFT, SELECTED_EYE_RIGHT = "selected_eye_left", "selected_eye_right"
+    VALIDITY_VALID_AND_USED = "validity_valid_and_used"
+
+
+def fake_cal_points(mono) -> list:
+    """The --fake bridge's calibration result: Tobii's 5 points, the left eye 0.004 and the
+    right eye 0.008 of the screen off to the right (a one-eye calibration: that eye only)."""
+    pts = []
+    for x, y in ((0.5, 0.5), (0.1, 0.1), (0.1, 0.9), (0.9, 0.1), (0.9, 0.9)):
+        row = {"x": x, "y": y}
+        for side, dx in (("left", 0.004), ("right", 0.008)):
+            mine = mono is None or mono == getattr(FakeSDK, "SELECTED_EYE_" + side.upper())
+            row[side] = [round(x + dx, 4), y, 30, 30] if mine else None
+        pts.append(row)
+    return pts
 
 
 def calibration_ok(tr, status, mono) -> bool:
@@ -74,6 +88,28 @@ def calibration_ok(tr, status, mono) -> bool:
     if mono is not None and mono == getattr(tr, "SELECTED_EYE_RIGHT", object()):
         return status == getattr(tr, "CALIBRATION_STATUS_SUCCESS_RIGHT_EYE", object())
     return False
+
+
+def calibration_points(tr, res) -> list:
+    """Tobii's calibration result, per point (the data its calibration plot draws): where
+    the target was, and for each eye the mean of the samples the tracker used there, as
+    display-area fractions (top-left 0,0): {"x", "y", "left": [x, y, used, total] or None,
+    "right": ...}. The same rule as tobii_calibration_points in specvis/procedure/
+    fixation.py (this bridge runs without that package, on Python 3.10); tests check both."""
+    used_flag = getattr(tr, "VALIDITY_VALID_AND_USED", "validity_valid_and_used")
+    out = []
+    for point in getattr(res, "calibration_points", None) or ():
+        x, y = point.position_on_display_area
+        row = {"x": round(float(x), 4), "y": round(float(y), 4)}
+        samples = list(point.calibration_samples)
+        for side in ("left", "right"):
+            used = [getattr(s, side + "_eye") for s in samples]
+            used = [e.position_on_display_area for e in used if e.validity == used_flag]
+            row[side] = ([round(sum(u[0] for u in used) / len(used), 4),
+                          round(sum(u[1] for u in used) / len(used), 4), len(used), len(samples)]
+                         if used else None)
+        out.append(row)
+    return out
 
 
 def main() -> int:
@@ -148,8 +184,11 @@ def main() -> int:
                                        FakeSDK.SELECTED_EYE_RIGHT:
                                        FakeSDK.CALIBRATION_STATUS_SUCCESS_RIGHT_EYE}.get(
                     fake_mono[0], FakeSDK.CALIBRATION_STATUS_SUCCESS)
-                return dict(ok=calibration_ok(FakeSDK, status, fake_mono[0]), status=status,
-                            points=5, mode=mode[0])
+                out = dict(ok=calibration_ok(FakeSDK, status, fake_mono[0]), status=status,
+                           points=5, mode=mode[0])
+                if msg.get("cmd") == "cal_compute":    # a pretend plot: each eye a little off
+                    out["cal_points"] = fake_cal_points(fake_mono[0])
+                return out
             if msg.get("cmd") == "fake_look":          # tests: where the pretend eye looks
                 look[:] = [float(msg["x"]), float(msg["y"])]
             if msg.get("cmd") == "fake_distance":      # tests: the pretend eye moves
@@ -334,7 +373,8 @@ def main() -> int:
             res = calib.compute_and_apply()
             return dict(ok=cal_ok(res.status), status=str(res.status),
                         points=len(res.calibration_points),
-                        mode="both eyes" if mono is None else "one eye only")
+                        mode="both eyes" if mono is None else "one eye only",
+                        cal_points=calibration_points(tr, res))
         if c == "cal_leave":
             if in_cal[0]:
                 calib.leave_calibration_mode()

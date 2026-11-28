@@ -628,6 +628,29 @@ def in_oval(x: float, y: float, oval: Oval, margin: float = 0.0) -> bool:
     return ((x - cx) / (hw + margin)) ** 2 + ((y - cy) / (hh + margin)) ** 2 <= 1.0
 
 
+def calibration_offsets(cal_points: Sequence[dict], to_deg, width_px: float,
+                        height_px: float) -> List[dict]:
+    """Tobii's calibration result per point in degrees: where the target was, and how far
+    each eye's mean gaze there landed from it (None: the tracker used no data of that eye
+    there). ``cal_points`` as FixationMonitor.cal_compute gives them (display-area
+    fractions, top-left 0,0); ``to_deg`` turns screen pixels into degrees."""
+    rows = []
+    for p in cal_points:
+        tx, ty = to_deg(p["x"] * width_px, p["y"] * height_px)
+        row = dict(x_deg=round(tx, 2), y_deg=round(ty, 2))
+        for side in ("left", "right"):
+            e = p.get(side)
+            if e:
+                gx, gy = to_deg(e[0] * width_px, e[1] * height_px)
+                row[f"{side}_xy_deg"] = [round(gx, 2), round(gy, 2)]
+                row[f"{side}_offset_deg"] = round(math.hypot(gx - tx, gy - ty), 2)
+                row[f"{side}_samples_used"] = f"{e[2]}/{e[3]}"
+            else:
+                row[f"{side}_xy_deg"] = row[f"{side}_offset_deg"] = None
+        rows.append(row)
+    return rows
+
+
 def split_by_oval(positions: Sequence[Tuple[float, float]], oval: Oval,
                   margin: float = BLIND_SPOT_MARGIN
                   ) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
@@ -1276,6 +1299,54 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                               "lightgreen" if ok else "orange"))
         return marks
 
+    def show_calibration_result(cal: dict) -> str:
+        """Tobii's calibration plot (as Eye Tracker Manager shows it): at each of the 5
+        targets, where each eye's gaze landed (green = right eye, red = left eye, Tobii's
+        colours), with the offset in degrees. Measured on the calibration targets
+        themselves, so it looks better than the real accuracy: the accuracy check after it
+        gives that. Saved in session.json under gaze_check.calibration.per_point."""
+        rows = calibration_offsets(cal["cal_points"], to_deg, width_px, height_px)
+        one_eye = "only" in str(cal.get("mode", ""))
+        own = "right" if settings.eye == "R" else "left"
+        expected = [own] if one_eye else ["left", "right"]
+        limit = settings.tracker_max_mean_error_deg
+        means = {}
+        for side in ("left", "right"):
+            offs = [r[f"{side}_offset_deg"] for r in rows if r[f"{side}_offset_deg"] is not None]
+            if offs:
+                means[side] = round(float(np.mean(offs)), 2)
+        cal["per_point"] = rows
+        cal["mean_offset_deg"] = means
+        gaze_check["calibration"] = dict(gaze_check.get("calibration", {}), per_point=rows,
+                                         mean_offset_deg=means)
+        dot = max(4.0, 0.15 * ppd_x)
+        marks, flagged = [], 0
+        for r in rows:
+            bad = any(r[f"{s}_offset_deg"] is None or r[f"{s}_offset_deg"] > limit
+                      for s in expected)
+            flagged += int(bad)
+            label = "   ".join(
+                f"{s[0].upper()} " + ("no data" if r[f"{s}_offset_deg"] is None
+                                      else f"{r[f'{s}_offset_deg']:.2f} deg")
+                for s in ("right", "left") if s in expected)
+            marks.append(Mark(to_px(r["x_deg"], r["y_deg"]), max(10.0, 0.4 * ppd_x), label,
+                              "orange" if bad else "white"))
+            for s, colour in (("right", "lightgreen"), ("left", "red")):
+                if r[f"{s}_xy_deg"] is not None:
+                    marks.append(Mark(to_px(*r[f"{s}_xy_deg"]), dot, "", colour))
+        avg = "   ".join(f"{s} eye {means[s]:.2f} deg" for s in ("right", "left")
+                         if s in means and s in expected) or "no data"
+        return backend.show_screen(
+            "Calibration result (" + ("tested eye only" if one_eye else "both eyes") + "): "
+            "where the gaze landed at each target.   green = right eye, red = left eye\n"
+            f"average offset: {avg}"
+            + (f"   ({flagged} target(s) off by more than {limit:g} deg or without data: "
+               "calibrate again)" if flagged else "") + "\n"
+            "Measured on the calibration targets themselves; the accuracy check next gives "
+            "the real accuracy.\n\n"
+            f"{seen_key.upper()} = go on   R = calibrate again   {abort_key.upper()} = stop",
+            marks=marks, keys=[seen_key, "r", abort_key])
+
     def calibrate_and_validate() -> None:
         other = "LEFT" if settings.eye == "R" else "RIGHT"
         attempt = 0
@@ -1301,6 +1372,12 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                         + " seen by the tracker.\n\n"
                         f"{seen_key.upper()} = go on anyway   R = calibrate again   "
                         f"{abort_key.upper()} = stop", keys=[seen_key, "r", abort_key])
+                    if key == abort_key:
+                        raise Aborted
+                    if key == "r":
+                        continue
+                elif cal.get("cal_points"):
+                    key = show_calibration_result(cal)
                     if key == abort_key:
                         raise Aborted
                     if key == "r":

@@ -4,6 +4,7 @@ check with the tested eye; through a scripted tracker and through the bridge's p
 from __future__ import annotations
 
 import json
+import math
 import pathlib
 import random
 import socket
@@ -139,6 +140,103 @@ t = Tracker(error=0.3)
 o = session(t, tracker_calibrate=False)
 require(not any(isinstance(c, tuple) for c in t.calls) and o.gaze_check["validation"]["passed"],
         "no calibration commands; accuracy check only")
+
+print("4b. the calibration result screen (Tobii's calibration plot), 28 Nov")
+
+
+class Plotted(Tracker):
+    """Gives Tobii's per-point result: each eye's mean gaze ``off`` (screen fractions) to the
+    right of the target; ``blank`` points have no data for the right eye."""
+    def __init__(self, off=0.004, blank=(), one_eye=False, **kw):
+        super().__init__(**kw)
+        self.off, self.blank, self.one_eye = off, set(blank), one_eye
+
+    def cal_compute(self):
+        out = super().cal_compute()
+        pts = []
+        for x, y in TRACKER_CAL_POINTS:
+            row = dict(x=x, y=y, left=None if self.one_eye else [x + self.off, y, 30, 30])
+            row["right"] = None if (x, y) in self.blank else [x + self.off, y, 28, 30]
+            pts.append(row)
+        out["cal_points"] = pts
+        out["mode"] = "right eye only" if self.one_eye else "both eyes"
+        return out
+
+
+class ScreenSpy(Observer):
+    """Answers the calibration result screen from ``answers`` (then SPACE); keeps its marks."""
+    def __init__(self, *a, answers=(), **kw):
+        super().__init__(*a, **kw)
+        self.answers, self.result_screens = list(answers), []
+
+    def show_screen(self, text, marks=(), keys=("space",)):
+        if text.startswith("Calibration result"):
+            self.result_screens.append((text, list(marks)))
+            return self.answers.pop(0) if self.answers else keys[0]
+        return super().show_screen(text, marks, keys)
+
+
+def plotted_session(tracker, answers=()):
+    s = PerimetrySettings(participant_id="CAL", strategy=FULL_THRESHOLD, extent=H24_2_CENTRAL,
+                          screen_width_mm=302.0, viewing_distance_mm=334.0,
+                          screen_height_mm=302.0 * 1964 / 3024, fixation_monitoring=FIX_TRACKER,
+                          eye="R")
+    obs = ScreenSpy(healthy, random.Random(3), width_mm=302.0, dist_mm=334.0, answers=answers)
+    obs.open(W, H, 0.5)
+    tracker.look = (0.0, 0.0)
+    out = run_perimetry(s, obs, rng=random.Random(3), show_instructions=True,
+                        fixation_monitor=tracker)
+    return out, obs
+
+
+t = Plotted(off=0.004)
+o, obs = plotted_session(t)
+cal = o.gaze_check["calibration"]
+text, marks = obs.result_screens[0]
+per = cal.get("per_point", [])
+require(len(obs.result_screens) == 1 and len(per) == 5
+        and all(r["right_offset_deg"] is not None and r["left_offset_deg"] is not None
+                for r in per)
+        and set(cal["mean_offset_deg"]) == {"left", "right"},
+        f"shown after a good calibration; per point and per eye saved: {cal['mean_offset_deg']}")
+rings = [m for m in marks if m.label]
+dots = [m for m in marks if not m.label]
+require(len(rings) == 5 and len(dots) == 10
+        and {m.colour for m in dots} == {"lightgreen", "red"}
+        and all("R " in m.label and "L " in m.label for m in rings),
+        "5 target rings labelled 'R .. deg   L .. deg', a green (right) and red (left) dot each")
+expect = math.degrees(math.atan(0.004 * 302.0 / 334.0))
+require(abs(cal["mean_offset_deg"]["right"] - expect) < 0.05
+        and "average offset" in text and "real accuracy" in text,
+        f"offset in degrees: {cal['mean_offset_deg']['right']} (expected about {expect:.2f}); "
+        "the screen says the accuracy check gives the real accuracy")
+require(o.gaze_check.get("validation") and o.points,
+        "SPACE goes on to the accuracy check and the test")
+
+t = Plotted(off=0.004)
+o, obs = plotted_session(t, answers=["r"])
+require(t.calls.count("compute") == 2 and len(obs.result_screens) == 2,
+        "R calibrates again (2 calibrations, the result shown after each)")
+
+t = Plotted(off=0.004, blank=[(0.9, 0.9)])
+o, obs = plotted_session(t)
+text, marks = obs.result_screens[0]
+require("calibrate again" in text and any(m.colour == "orange" and "no data" in m.label
+                                          for m in marks),
+        "a target without data for the eye: orange, 'no data', and the screen suggests "
+        "calibrating again")
+
+t = Plotted(off=0.004, one_eye=True)
+o, obs = plotted_session(t)
+text, marks = obs.result_screens[0]
+require("tested eye only" in text and all("L " not in m.label for m in marks if m.label)
+        and not [m for m in marks if m.colour == "red"],
+        "one-eye calibration: only the tested (right) eye is shown")
+
+t = Tracker(error=0.3)
+o, obs = plotted_session(t)
+require(not obs.result_screens and "per_point" not in o.gaze_check["calibration"],
+        "a tracker (or older bridge) without the per-point result: no result screen, as before")
 
 print("5. the eye's distance, measured by the tracker")
 t = Tracker(distance=342.0)          # the test geometry is set for 334 mm
@@ -637,7 +735,8 @@ require(len(paused) == 2 and o.counts.get("tracker_pauses") == 2
 
 print("6c. lab report 16-17 Nov: one-eye calibration answers, settle times, early warning, map words")
 import importlib.util  # noqa: E402
-from specvis.procedure.fixation import tobii_calibration_ok  # noqa: E402
+from specvis.procedure.fixation import (tobii_calibration_ok,  # noqa: E402
+                                        tobii_calibration_points)
 from specvis.procedure.perimetry import H24_2_9, FIXATION_BREAK  # noqa: E402
 from specvis.procedure import maps  # noqa: E402
 
@@ -655,6 +754,41 @@ for name, check in (("bridge", tobii_bridge.calibration_ok), ("app", tobii_calib
             and not check(SDK, SDK.CALIBRATION_STATUS_FAILURE, SDK.SELECTED_EYE_RIGHT),
             f"{name}: one-eye calibration 'success, right eye' is a success for the right eye "
             "only; 'success, left eye' for a right-eye calibration is not")
+
+
+class _Eye:
+    def __init__(self, xy, validity):
+        self.position_on_display_area, self.validity = xy, validity
+
+
+class _Sample:
+    def __init__(self, left, right):
+        self.left_eye, self.right_eye = left, right
+
+
+class _Point:
+    def __init__(self, xy, samples):
+        self.position_on_display_area, self.calibration_samples = xy, samples
+
+
+class _Result:
+    calibration_points = [
+        _Point((0.5, 0.5), [_Sample(_Eye((0.51, 0.5), "validity_valid_and_used"),
+                                    _Eye((0.52, 0.5), "validity_valid_and_used")),
+                            _Sample(_Eye((0.53, 0.5), "validity_valid_and_used"),
+                                    _Eye((0.9, 0.9), "validity_valid_but_not_used"))]),
+        _Point((0.1, 0.1), [_Sample(_Eye((0.0, 0.0), "validity_invalid_and_not_used"),
+                                    _Eye((0.11, 0.1), "validity_valid_and_used"))])]
+
+
+got = {name: f(SDK, _Result()) for name, f in (("bridge", tobii_bridge.calibration_points),
+                                               ("app", tobii_calibration_points))}
+require(got["bridge"] == got["app"]
+        and got["app"][0] == {"x": 0.5, "y": 0.5, "left": [0.52, 0.5, 2, 2],
+                              "right": [0.52, 0.5, 1, 2]}
+        and got["app"][1]["left"] is None and got["app"][1]["right"] == [0.11, 0.1, 1, 1],
+        f"bridge and app read Tobii's calibration result the same way (only samples the "
+        f"tracker used): {got['app']}")
 
 
 class PollCounter(ScriptedMonitor):
@@ -808,6 +942,9 @@ try:
     m.cal_leave()
     require(good and res["ok"] and res["points"] == 5,
             f"enter, 5 points, compute, leave through the bridge: {res}")
+    require(len(res.get("cal_points", [])) == 5 and all(p["left"] and p["right"]
+                                                        for p in res["cal_points"]),
+            "the bridge sends Tobii's per-point calibration result (both eyes)")
     time.sleep(0.6)
     dist = m.eye_distance_mm()
     require(dist is not None and abs(dist - 548.0) < 0.1,
@@ -830,6 +967,9 @@ try:
     res = m.cal_compute()
     require(good and res["ok"] and res["status"] == "calibration_status_success_right_eye",
             f"one-eye calibration: 'success, right eye' answers are accepted (lab 16 Nov): {res}")
+    require(all(p["right"] and p["left"] is None for p in res.get("cal_points", [])) and
+            len(res.get("cal_points", [])) == 5,
+            "a one-eye calibration's result has that eye only")
     m._cmd("fake_cal_status", status="calibration_status_success_left_eye")
     require(not m.cal_point(0.5, 0.5) and not m.cal_compute()["ok"],
             "a 'success, left eye' answer to a right-eye calibration is not a success")
