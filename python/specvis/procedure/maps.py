@@ -168,6 +168,71 @@ def _blind_spot_oval(meta: Optional[dict]) -> Optional[Tuple[float, float, float
             float(m["half_width_deg"]), float(m["half_height_deg"]))
 
 
+def _blind_spot_record(meta: Optional[dict]) -> dict:
+    """This person's mapped blind spot as saved (centre, half sizes, edges), or {}."""
+    m = ((meta or {}).get("blind_spot") or {}).get("map") or {}
+    return m if m.get("centre_xy") and m.get("half_width_deg") else {}
+
+
+#: Grid spots are left out when their centre is inside the oval + this margin (perimetry
+#: BLIND_SPOT_MARGIN); drawn as a dashed line around the oval.
+DROP_MARGIN_DEG = 0.5
+_RED = "#C4482A"
+
+
+def draw_blind_spot_oval(ax, meta: Optional[dict], to_xy=lambda x, y: (x, y),
+                         label: bool = True, zorder: int = 7) -> str:
+    """Draw the mapped blind spot: the fitted oval (solid red), the drop margin (dashed),
+    the edges measured in each direction (dots, joined to the centre), the centre (+)
+    and its size. ``to_xy`` turns field degrees into the axes' coordinates (the grid map
+    is in box units). Returns the size text ("" when there is no mapped oval); with
+    ``label`` it is also written above the oval."""
+    m = _blind_spot_record(meta)
+    if not m:
+        return ""
+    cx, cy = float(m["centre_xy"][0]), float(m["centre_xy"][1])
+    hw, hh = float(m["half_width_deg"]), float(m["half_height_deg"])
+    t = np.linspace(0.0, 2.0 * math.pi, 181)
+
+    def ring(a, b):
+        return np.array([to_xy(cx + a * math.cos(u), cy + b * math.sin(u)) for u in t])
+
+    from matplotlib.patches import Polygon
+    margin = ring(hw + DROP_MARGIN_DEG, hh + DROP_MARGIN_DEG)
+    ax.add_patch(Polygon(margin, closed=True, facecolor="none", edgecolor=_RED,
+                         linewidth=1.0, linestyle=(0, (3, 2)), alpha=0.8, zorder=zorder))
+    ax.add_patch(Polygon(ring(hw, hh), closed=True, facecolor="white", alpha=0.9,
+                         edgecolor=_RED, linewidth=2.2, zorder=zorder))
+    c = to_xy(cx, cy)
+    found = [e for e in (m.get("edges") or []) if e.get("xy")]
+    for e in found:
+        ex, ey = to_xy(float(e["xy"][0]), float(e["xy"][1]))
+        ax.plot([c[0], ex], [c[1], ey], color=_RED, lw=0.7, alpha=0.6, zorder=zorder + 1)
+        ax.plot(ex, ey, "o", ms=5, mfc=_RED, mec="white", mew=0.8, zorder=zorder + 2)
+    missed = [e for e in (m.get("edges") or []) if not e.get("xy")]
+    ax.plot(*c, marker="+", color=_RED, ms=9, mew=1.8, zorder=zorder + 2)
+    text = f"blind spot {2 * hw:.1f} x {2 * hh:.1f}°"
+    if found or missed:
+        text += f"\n{len(found)} edges" + (f", {len(missed)} not found" if missed else "")
+    if m.get("status") == "reused":
+        text += "\n(saved map, re-checked)"
+    if label:
+        top = to_xy(cx, cy + hh + DROP_MARGIN_DEG)
+        ax.text(top[0], top[1], text, ha="center", va="bottom", fontsize=8, color=_RED,
+                zorder=zorder + 3, bbox=dict(boxstyle="round,pad=0.2", facecolor="white",
+                                             alpha=0.85, edgecolor="none"))
+    return text
+
+
+def _axis_map(values: Sequence[float]):
+    """Degrees -> box index along one axis of the grid map (linear, extrapolated)."""
+    v = sorted(values)
+    if len(v) < 2:
+        return lambda d: 0.0
+    step = (v[-1] - v[0]) / (len(v) - 1)
+    return lambda d: (d - v[0]) / step if step else 0.0
+
+
 # --------------------------------------------------------------------------- grid map
 
 def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
@@ -228,6 +293,9 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
         ax.text(cx, cy, "blind\nspot", ha="center", va="center", fontsize=8,
                 color="#5F5E5A", bbox=dict(facecolor="white", edgecolor="none", pad=1))
 
+    fx, fy = _axis_map(xs), _axis_map(ys)
+    has_oval = draw_blind_spot_oval(ax, meta, lambda x, y: (fx(x), fy(y)), label=False)
+
     mid_x, mid_y = (len(xs) - 1) / 2.0, (len(ys) - 1) / 2.0   # no zero column or row
     ax.plot([mid_x, mid_x], [-0.5, len(ys) - 0.5], color=INK, lw=0.8, zorder=0)
     ax.plot([-0.5, len(xs) - 0.5], [mid_y, mid_y], color=INK, lw=0.8, zorder=0)
@@ -253,8 +321,13 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
     if dropped_points:
         handles.append(Patch(facecolor="white", edgecolor="#B4B2A9", hatch="///",
                              label="blind spot (not tested)"))
+    if has_oval:
+        from matplotlib.lines import Line2D
+        handles.append(Line2D([], [], color=_RED, lw=2, marker="o", ms=5, mfc=_RED,
+                              mec="white", label="mapped " + has_oval.split("\n")[0]
+                              + "  (dashed: grid spots inside left out)"))
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.11),
-              ncol=min(5, len(handles)), frameon=False, fontsize=10)
+              ncol=min(5 if not has_oval else 2, len(handles)), frameon=False, fontsize=10)
     fig.text(0.5, 0.01, "Big number = sensitivity in contrast dB (higher = better).   "
              "Small line = the faintest contrast seen, and n = patches shown there.",
              ha="center", fontsize=9, color="#5F5E5A")
@@ -305,7 +378,7 @@ def draw_contour_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
     mesh = ax.contourf(gx, gy, grid, levels=levels, cmap=cmap, norm=norm)
     ax.contour(gx, gy, grid, levels=levels, colors="white", linewidths=0.4, alpha=0.6)
 
-    if dropped_points:                    # one hatched box around the skipped points
+    if dropped_points and oval is None:   # one hatched box around the skipped points
         dx = [float(x) for x, _ in dropped_points]
         dy = [float(y) for _, y in dropped_points]
         ax.add_patch(plt.Rectangle((min(dx) - 1.6, min(dy) - 1.6), max(dx) - min(dx) + 3.2,
@@ -323,10 +396,7 @@ def draw_contour_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
     if show_fixation:
         ax.plot(0, 0, marker="+", color=INK, markersize=16, mew=2.5, zorder=7)
         if oval is not None:                  # this person's mapped blind spot
-            from matplotlib.patches import Ellipse
-            ax.add_patch(Ellipse((oval[0], oval[1]), 2 * oval[2], 2 * oval[3],
-                                 facecolor="white", edgecolor="#C4482A", linewidth=2,
-                                 linestyle="--", zorder=7))
+            draw_blind_spot_oval(ax, meta)
         elif blind_spot_xy is not None:
             ax.add_patch(plt.Circle(blind_spot_xy, 1.0, facecolor="white",
                                     edgecolor="#C4482A", linewidth=2, zorder=7))

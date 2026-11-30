@@ -327,4 +327,41 @@ chosen = settings_from_dict(settings_to_dict(PerimetrySettings(**OLD)))
 require(chosen.blind_spot_map_directions == 8 and chosen.blind_spot_map_start_deg == 1.0,
         "settings saved with the new keys keep what they say")
 
+print("12. the results maps draw the mapped oval, its margin and its edges")
+import math as _m  # noqa: E402
+import tempfile as _tf  # noqa: E402
+from specvis.procedure import maps as _maps  # noqa: E402
+
+_cx, _cy, _hw, _hh = 15.3, -1.8, 2.6, 3.4
+_edges = []
+for _a in range(0, 360, 45):
+    _ux, _uy = _m.cos(_m.radians(_a)), _m.sin(_m.radians(_a))
+    _r = 1 / _m.hypot(_ux / _hw, _uy / _hh)
+    _edges.append(dict(direction_deg=_a, edge_deg=_r,
+                       xy=None if _a == 135 else [_cx + _ux * _r, _cy + _uy * _r]))
+_meta = dict(settings=dict(eye="R"), session_valid=True,
+             blind_spot_grid_points_dropped=[[15, -3], [15, 3]],
+             blind_spot=dict(map=dict(status="mapped", centre_xy=[_cx, _cy],
+                                      half_width_deg=_hw, half_height_deg=_hh, edges=_edges)))
+_rows = [dict(x_deg=x, y_deg=y, category="seen", threshold_contrast=0.05, trials=6)
+         for y in (-9, -3, 3, 9) for x in (-21, -15, -9, -3, 3, 9, 15, 21)
+         if [x, y] not in ([15, -3], [15, 3])]
+plt = _maps._matplotlib()
+fig, ax = plt.subplots()
+text = _maps.draw_blind_spot_oval(ax, _meta)
+dots = [l for l in ax.lines if l.get_marker() == "o"]
+require(text.startswith("blind spot 5.2 x 6.8") and "7 edges, 1 not found" in text
+        and len(ax.patches) == 2 and len(dots) == 7,
+        f"oval + dashed margin, 7 edge dots, the missing direction counted: {text!r}")
+fig2, ax2 = plt.subplots()
+require(_maps.draw_blind_spot_oval(ax2, dict(settings=dict(eye="R"))) == ""
+        and not ax2.patches, "no mapped oval: nothing drawn")
+plt.close("all")
+with _tf.TemporaryDirectory() as _d:
+    _d = pathlib.Path(_d)
+    _maps.draw_grid_map(_rows, _d / "g.png", meta=_meta)
+    _maps.draw_contour_map(_rows, _d / "c.png", meta=_meta)
+    require((_d / "g.png").stat().st_size > 10000 and (_d / "c.png").stat().st_size > 10000,
+            "grid and contour maps drawn with the oval")
+
 sys.exit(0 if ok else 1)
