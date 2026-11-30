@@ -2,13 +2,21 @@
 """The stimulus side of the app: runs in its own process, so PsychoPy's full-screen
 window and the app's Qt window never share an event loop (on a Mac they cannot).
 
-    run_test_process.py test  JOB.json   one eye of perimetry; writes JOB.result.json
+    run_test_process.py test  JOB.json   one eye; writes JOB.result.json
     run_test_process.py check JOB.json   the screen check: a box of known size to measure
+
+``"test"`` in the job picks what runs (one window, one eye-tracker connection):
+``"block1"`` (or absent) = perimetry only, as always; ``"both"`` = perimetry, a pause
+screen, then Block 2 on the map just measured (the tracker setup once); ``"block2"`` =
+Block 2 only, on ``"block1_folder"`` or this person's latest finished Block 1 run.
+``"block2"`` in the job holds the app's Block 2 settings (see block2.APP_FIELDS).
 
 ``JOB.json`` holds ``{"settings": {...}, "screen": 0, "fullscreen": true}``, the chosen
 luminance ``"scale"`` and, when chosen in Step 2, a ``"flat_field"`` map (screen evenness
 correction; absent or null = off, nothing drawn differently).
-The result file holds ``{"folder": ..., "valid": ...}`` or ``{"error": ...}``.
+The result file holds ``{"folder": ..., "valid": ...}`` (Block 1) and/or
+``{"block2_folder": ..., "block2_valid": ..., "block2_aborted": ...}``, or
+``{"block2_skipped": reason}``, or ``{"error": ...}``.
 """
 
 from __future__ import annotations
@@ -22,7 +30,8 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from specvis.app.store import PERIMETRY_DIR, PRIOR_TABLE_FILE, BlindSpotStore  # noqa: E402
+from specvis.app.store import (BLOCK2_DIR, PERIMETRY_DIR, PRIOR_TABLE_FILE,  # noqa: E402
+                               BlindSpotStore)
 from specvis.core.luminance import LuminanceCalibration  # noqa: E402
 from specvis.procedure.perimetry import (background_for, default_calibration,  # noqa: E402
                                          field_half_degrees, fit_problem,
@@ -30,6 +39,13 @@ from specvis.procedure.perimetry import (background_for, default_calibration,  #
                                          settings_from_dict, write_outputs)
 from specvis.procedure.prior_table import PriorTable  # noqa: E402
 from specvis.procedure.session import SessionError  # noqa: E402
+from specvis.procedure.fixation import FIX_MOUSE, FIX_NONE, FIX_TRACKER, monitor_for  # noqa: E402
+
+TESTS = ("block1", "both", "block2")
+PAUSE_TEXT = ("Part 1 finished. Well done.\n\nShort break: rest your eyes, stay in the "
+              "chin rest.\n\nNext: THE STRIPES TEST. A new task, not the flash test:\n"
+              "you will say which way the stripes went\n(LEFT arrow = horizontal,  "
+              "RIGHT arrow = vertical).\n\nPress SPACE when ready.")
 
 CHECK_BOX_MM = 100.0
 
@@ -103,36 +119,142 @@ def run_test(job: dict, result_path: pathlib.Path) -> int:
     try:
         print(f"display {backend.size_px[0]}x{backend.size_px[1]} px, "
               f"{backend.refresh_hz:.2f} Hz; luminance: {calibration.source}", flush=True)
-        problem = use_flat_field(job, backend, calibration, background)
-        if problem:
-            backend.show_screen(f"Cannot run this test:\n\n{problem}\n\nPress SPACE.")
-            result_path.write_text(json.dumps({"error": problem}))
-            return 1
+        return run_job(job, backend, result_path, table=table)
+    finally:
+        backend.close()
+
+
+def block2_from_job(job: dict, settings, calibration, block1_folder: str, setup: bool):
+    """Block 2's settings: the app's Block 2 choices, plus everything the app already
+    knows (participant, eye, screen, seating, background, fixation check), so nothing is
+    typed twice."""
+    from specvis.procedure.block2 import block2_settings
+    mean, _ = background_for(settings, calibration)
+    fix = settings.fixation_monitoring
+    return block2_settings(
+        job.get("block2") or {}, participant_id=settings.participant_id, eye=settings.eye,
+        screen_width_mm=settings.screen_width_mm, screen_height_mm=settings.screen_height_mm,
+        viewing_distance_mm=settings.viewing_distance_mm,
+        background_cd_m2=settings.background_cd_m2 if settings.background_cd_m2 > 0 else mean,
+        fixation_monitoring=fix if fix in (FIX_TRACKER, FIX_MOUSE) else FIX_NONE,
+        fixation_tolerance_deg=settings.fixation_tolerance_deg,
+        fixation_max_out_frac=settings.fixation_break_max_out_frac,
+        block1_folder=block1_folder, setup=setup)
+
+
+def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
+            perimetry_dir: pathlib.Path = PERIMETRY_DIR, block2_dir: pathlib.Path = BLOCK2_DIR,
+            blind_spots: BlindSpotStore = None, rng=None, show_instructions: bool = True,
+            monitor=None, report: bool = True) -> int:
+    """Run the job's test on an open backend and write the result file. Tests call this
+    directly with a simulated observer (``rng``, ``monitor``, ``show_instructions``)."""
+    test = job.get("test") or "block1"
+    if test not in TESTS:
+        raise ValueError(f"unknown test {test!r}")
+    settings, calibration = settings_and_calibration(job)
+    _, background = background_for(settings, calibration)
+    result: dict = {"test": test}
+
+    def finish(code: int = 0) -> int:
+        result_path.write_text(json.dumps(result))
+        return code
+
+    def refuse(problem: str) -> int:
+        backend.show_screen(f"Cannot run this test:\n\n{problem}\n\nPress SPACE.")
+        result["error"] = problem
+        return finish(1)
+
+    problem = use_flat_field(job, backend, calibration, background)
+    if problem:
+        return refuse(problem)
+    # One monitor for both blocks: one tracker connection, calibrated once.
+    if (monitor is None and test == "both"
+            and settings.fixation_monitoring in (FIX_TRACKER, FIX_MOUSE)):
+        monitor = monitor_for(settings.fixation_monitoring, settings.eye)
+
+    block1_folder = ""
+    if test in ("block1", "both"):
+        spots = blind_spots or BlindSpotStore()
         try:
             # This person's blind spot from an earlier session, if the map is on: the
             # test only checks its centre and maps again when it is seen.
-            spots = BlindSpotStore()
             saved = (spots.latest(settings.participant_id, settings.eye)
                      if settings.blind_spot_map else None)
             outcome = run_perimetry(settings, backend, calibration=calibration,
-                                    prior_table=table, on_trial=_log,
-                                    saved_blind_spot=saved)
+                                    prior_table=table, on_trial=_log, rng=rng,
+                                    show_instructions=show_instructions,
+                                    fixation_monitor=monitor, saved_blind_spot=saved)
         except SessionError as error:
-            backend.show_screen(f"Cannot run this test:\n\n{error}\n\nPress SPACE.")
-            result_path.write_text(json.dumps({"error": str(error)}))
-            return 1
+            return refuse(str(error))
         stamp = time.strftime("%Y%m%d_%H%M%S")
         folder = write_outputs(outcome,
-                               PERIMETRY_DIR / f"{settings.participant_id}_{settings.eye}_{stamp}",
+                               perimetry_dir / f"{settings.participant_id}_{settings.eye}_{stamp}",
                                table)
         spots.add(settings.participant_id, settings.eye, outcome.blind_spot_map, folder.name)
-        result_path.write_text(json.dumps({"folder": str(folder), "valid": outcome.valid}))
+        result.update(folder=str(folder), valid=outcome.valid)
         print(f"saved {folder}", flush=True)
-        backend.show_screen(results_text(outcome).replace("Press SPACE to finish.",
-                                                          "Press SPACE to go back to the app."),
-                            results_marks(outcome, table))
-    finally:
-        backend.close()
+        if test == "block1":
+            finish()
+            backend.show_screen(results_text(outcome).replace(
+                "Press SPACE to finish.", "Press SPACE to go back to the app."),
+                results_marks(outcome, table))
+            return 0
+        if outcome.aborted or not outcome.valid:
+            why = "stopped early" if outcome.aborted else "not valid"
+            result["block2_skipped"] = (f"Block 1 was {why}, so Block 2 did not start. "
+                                        "Repeat Block 1, or run 'Block 2 only' later.")
+            print(result["block2_skipped"], flush=True)
+            finish()
+            backend.show_screen(results_text(outcome).replace(
+                "Press SPACE to finish.", "Press SPACE to go back to the app."),
+                results_marks(outcome, table))
+            return 0
+        block1_folder = str(folder)
+        if show_instructions and backend.show_screen(
+                PAUSE_TEXT, keys=["space", settings.cancel_key]) == settings.cancel_key:
+            result["block2_skipped"] = "Block 2 was not started (escape at the pause)."
+            return finish()
+    else:
+        from specvis.procedure.block2 import latest_block1
+        block1_folder = job.get("block1_folder") or ""
+        if not block1_folder:
+            found = latest_block1(settings.participant_id, settings.eye, perimetry_dir)
+            if found is None:
+                return refuse(f"No finished Block 1 run for {settings.participant_id}, "
+                              f"{settings.eye} eye. Run Block 1 first, or choose a Block 1 "
+                              "run by hand.")
+            block1_folder = str(found)
+
+    from specvis.procedure.block2 import (results_text as block2_text, run_block2,
+                                          write_outputs as write_block2)
+    print(f"Block 2 on the Block 1 run {block1_folder}", flush=True)
+    try:
+        b2 = block2_from_job(job, settings, calibration, block1_folder, setup=test == "block2")
+        outcome2 = run_block2(b2, backend, calibration=calibration, rng=rng,
+                              show_instructions=show_instructions, fixation_monitor=monitor)
+    except SessionError as error:
+        if test == "both":
+            result["block2_error"] = str(error)
+            backend.show_screen(f"Block 2 could not run:\n\n{error}\n\nBlock 1 is saved."
+                                "\n\nPress SPACE.")
+            return finish()
+        return refuse(str(error))
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    folder2 = write_block2(outcome2,
+                           block2_dir / f"{b2.participant_id}_{outcome2.settings.eye}_{stamp}",
+                           extra=dict(started_from=f"app, mode {test}"))
+    print(f"saved {folder2}", flush=True)
+    if report:
+        try:
+            from tools.block2_report import report as make_report
+            make_report(folder2)
+            print("Block 2 figures and results_std.csv written.", flush=True)
+        except Exception as error:                 # the data are saved; figures are extra
+            print(f"(Block 2 figures not made: {error})", flush=True)
+    result.update(block2_folder=str(folder2), block2_aborted=outcome2.aborted,
+                  block2_valid=not outcome2.aborted and outcome2.counts["trials"] > 0)
+    finish()
+    backend.show_screen(block2_text(outcome2) + "\n\nPress SPACE to go back to the app.")
     return 0
 
 

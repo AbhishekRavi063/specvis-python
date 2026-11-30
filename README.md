@@ -222,9 +222,8 @@ Start the app with `python/specvis.sh app` (or the Start ReFreM file). It has fo
 and START, as in Specvis.
 
 1. **Step 1 – Patient**
-   - *New* participant (an ID only, for example `P01`) or *Existing*.
-   - Choose the tested eye.
-   - Record the age.
+   - *New* participant or *Existing*. *New* asks only the ID (for example `P01`), a
+     name (optional), the age and the tested eye.
    - *Settings* loads a preset from `python/presets/` (section 8).
 2. **Step 2 – Screen and luminance scale**
    - Check the screen width, height and viewing distance.
@@ -237,6 +236,8 @@ and START, as in Specvis.
    - Fixation monitoring: eye tracker, or blind-spot checks.
    - The procedure: **Full Threshold 4-2** is the study method.
    - Pilot mode.
+   - **Test:** *Block 1 only (perimetry)* (the default), *Block 1 + Block 2*, or
+     *Block 2 only* (section 7). With Block 2, *Block 2 settings…* sets its options.
 5. **START:** check the summary. It shows the dB range and must not say "ASSUMED screen".
    Then press **Start**.
 
@@ -342,8 +343,37 @@ Block 2 shows horizontal or vertical stripes at every spot of a finished Block 1
 - **Contrast:** each spot gets its own threshold contrast; "not seen" spots and the blind
   spot get the highest.
 - **Catch trials:** included.
+- **Keys:** LEFT arrow = horizontal stripes, RIGHT arrow = vertical. A press counts from
+  250 ms after the patch appears until the answer time after it ends.
 
-To run it:
+### From the app
+
+In Step 4, choose **Test**:
+
+| Test | What runs |
+|---|---|
+| Block 1 only (perimetry) | the perimetry, as before (the default) |
+| Block 1 + Block 2 | one session: the setup once (head position, calibration, accuracy check), Block 1, a pause screen, then Block 2 on the map just measured |
+| Block 2 only | Block 2 on this person's latest finished Block 1 run for the tested eye; *Choose Block 1 run…* picks another |
+
+Block 2 takes the participant, eye, screen, distance, background, luminance scale,
+flat-field map and fixation check from the app. *Block 2 settings…* sets the rest:
+answer mode (press only if seen, or forced choice), the 1–3 rating, the rates of each
+part, stripe frequency, patch size, patch time, answer time, repeats, catch trials,
+breaks, the blind-spot patch, and repeating trials with an eye movement. The dialog shows
+the rates the screen really gives (for example 38 → 40.08 Hz at 240.5 Hz) and an
+estimated duration.
+
+If Block 1 stops early or is not valid, Block 2 does not start (run *Block 2 only*
+later). ESC during Block 2 keeps what was done; Block 1 stays saved. Afterwards the
+results window has a **Block 2 (stripes)** tab: % direction right per condition and per
+place (seen / weak / not seen / blind spot, from Block 1), with the binomial p against
+50 %, false presses on catch trials, and the grey map. Preset 5 is preset 4 with
+*Block 1 + Block 2*.
+
+### From the command line
+
+For try-outs and re-running Block 2 by hand:
 
 ```bash
 python/specvis.sh block2 --participant P01 --scale "Lab screen <date>" --tracker
@@ -373,6 +403,7 @@ use the BenQ 24.5" (542.3 × 305 mm), Full Threshold 4-2 and no dithering.
 | `2_lab_no_eye_tracker_24-2` | 24-2 central, 42 points | 51 cm | blind-spot checks |
 | `3_lab_eye_tracker_5deg_60cm` | 5° grid, 56 points | 60 cm | eye tracker |
 | `4_lab_eye_tracker_24-2_30pts_57cm` | 24-2 within 9, 30 points | 57 cm | eye tracker |
+| `5_lab_eye_tracker_24-2_30pts_57cm_block1+2` | as preset 4, Test = Block 1 + Block 2 | 57 cm | eye tracker |
 
 To change a preset:
 1. Load it in the app.

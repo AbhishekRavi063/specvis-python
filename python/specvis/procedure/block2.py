@@ -95,6 +95,8 @@ class Place:
     #: Block 1's threshold contrast; 0 = the highest the screen gives.
     contrast: float = 0.0
     block1_db: str = ""
+    #: Block 1's word for the spot: seen, weak, not seen ... ("" for the blind spot).
+    block1_category: str = ""
 
 
 def load_block1(folder) -> Tuple[List[Place], dict]:
@@ -113,9 +115,10 @@ def load_block1(folder) -> Tuple[List[Place], dict]:
         valid = str(r.get("valid")) == "True" and r.get("threshold_contrast")
         if valid and r.get("category") in ("seen", "weak"):
             places.append(Place(name, x, y, THRESHOLD, float(r["threshold_contrast"]),
-                                r.get("threshold_db", "")))
+                                r.get("threshold_db", ""), r.get("category", "")))
         else:
-            places.append(Place(name, x, y, NOT_SEEN, 0.0, r.get("category", "")))
+            places.append(Place(name, x, y, NOT_SEEN, 0.0, r.get("category", ""),
+                                r.get("category", "") or "not seen"))
     for x, y in meta.get("blind_spot_grid_points_dropped") or []:
         places.append(Place(f"blind spot ({x:+g}, {y:+g})", float(x), float(y), BLIND_SPOT))
     if not places:
@@ -177,13 +180,32 @@ class Block2Settings:
     repeat_broken: bool = False
     cancel_key: str = "escape"
 
-    def validate(self) -> None:
+    def validate(self, refresh_hz: Optional[float] = None) -> None:
+        """Refuse settings that cannot run. With ``refresh_hz`` (the screen's measured
+        refresh), a rate above refresh / 2 is refused: a reversal needs 2 frames or more
+        (our suggestion: 1 frame per reversal is a flicker, not a pattern)."""
         if self.eye not in ("L", "R"):
             raise SessionError("Block 2 tests one eye (L or R): the blind spot is only "
                                "blind with the other eye covered")
+        if not self.phases or any(not ph for ph in self.phases):
+            raise SessionError("every part needs at least one rate (static = 0)")
         rates = [f for ph in self.phases for f in ph]
         if not rates or any(f < 0 for f in rates):
             raise SessionError("every rate must be 0 (static) or above")
+        if refresh_hz and any(f > refresh_hz / 2.0 for f in rates):
+            raise SessionError(f"a rate above {refresh_hz / 2.0:.1f} Hz (half the screen's "
+                               f"{refresh_hz:.1f} Hz) cannot be shown: each reversal needs "
+                               "2 frames or more")
+        if self.repeats < 1:
+            raise SessionError("repeats must be 1 or more")
+        if self.diameter_degrees <= 0 or self.spatial_frequency_cpd <= 0:
+            raise SessionError("patch size and stripe frequency must be above 0")
+        if self.response_ms < 0:
+            raise SessionError("the answer time after the patch must be 0 or more")
+        if not 0 <= self.catch_fraction <= 0.5:
+            raise SessionError("catch trials must be 0 to 50 % of the patches")
+        if self.break_every < 0:
+            raise SessionError("break every N trials: N must be 0 (no breaks) or more")
         if any(o not in ORIENTATION_DEG for o in self.orientations):
             raise SessionError(f"orientations must be among {list(ORIENTATION_DEG)}")
         if self.train_ms <= 0 or self.viewing_distance_mm <= 0 or self.screen_width_mm <= 0:
@@ -237,17 +259,117 @@ class Block2Settings:
 
 
 def settings_from_block1(settings: Block2Settings) -> Block2Settings:
-    """Take the eye, screen, seating, background and patch from the Block 1 run, so the
-    thresholds mean the same thing here."""
+    """Take the eye, screen, seating and background from the Block 1 run, so the
+    thresholds mean the same thing here. The patch (size, stripes) stays Block 2's own;
+    :func:`patch_differences` says when it differs from Block 1's."""
     if not settings.block1_folder:
         return settings
     _, meta = load_block1(settings.block1_folder)
     b1 = meta.get("settings") or {}
     keep = {k: b1[k] for k in ("eye", "screen_width_mm", "screen_height_mm",
-                               "viewing_distance_mm", "background_cd_m2",
-                               "diameter_degrees", "spatial_frequency_cpd")
+                               "viewing_distance_mm", "background_cd_m2")
             if b1.get(k) not in (None, "")}
     return dataclasses.replace(settings, **keep)
+
+
+def patch_differences(settings: Block2Settings) -> List[str]:
+    """How Block 2's patch differs from the Block 1 run's (whose thresholds it uses)."""
+    if not settings.block1_folder:
+        return []
+    b1 = (load_block1(settings.block1_folder)[1].get("settings") or {})
+    out = []
+    for key, name, unit in (("spatial_frequency_cpd", "stripe frequency", " c/deg"),
+                            ("diameter_degrees", "patch size", " deg")):
+        old = b1.get(key)
+        if old not in (None, "") and abs(float(old) - getattr(settings, key)) > 1e-9:
+            out.append(f"{name} {getattr(settings, key):g}{unit} here, {float(old):g}{unit} "
+                       "in Block 1 (its thresholds were measured with that)")
+    return out
+
+
+def latest_block1(participant: str, eye: Optional[str], root) -> Optional[pathlib.Path]:
+    """This participant's latest Block 1 run that finished (not stopped early), for
+    ``eye`` if given. Folders are <participant>_<eye>_<date>_<time>."""
+    best = None
+    root = pathlib.Path(root)
+    for eye_ in ([eye] if eye else ["L", "R"]):
+        for d in root.glob(f"{participant}_{eye_}_*"):
+            rest = d.name[len(participant) + 3:]
+            if not (len(rest) == 15 and rest[8] == "_" and rest.replace("_", "").isdigit()):
+                continue
+            try:
+                meta = json.loads((d / "session.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if meta.get("aborted") or not (d / "summary.csv").exists():
+                continue
+            if best is None or rest > best[0]:
+                best = (rest, d)
+    return best[1] if best else None
+
+
+#: What the app's "Block 2 settings" dialog edits (and presets store), with their defaults.
+APP_FIELDS = ("forced_choice", "awareness_rating", "phases", "spatial_frequency_cpd",
+              "diameter_degrees", "train_ms", "response_ms", "repeats", "catch_fraction",
+              "break_every", "blind_spot", "repeat_broken")
+
+
+def app_defaults() -> dict:
+    d = Block2Settings()
+    return {k: (_phases_to_json(d.phases) if k == "phases" else getattr(d, k))
+            for k in APP_FIELDS}
+
+
+def _phases_to_json(phases) -> List[List[float]]:
+    return [[float(f) for f in ph] for ph in phases]
+
+
+def app_settings(saved: Optional[dict]) -> dict:
+    """The app's Block 2 settings: the defaults, with whatever a preset saved on top
+    (unknown keys ignored, so old and new files both load)."""
+    out = app_defaults()
+    for k, v in (saved or {}).items():
+        if k in out:
+            out[k] = _phases_to_json(v) if k == "phases" else v
+    return out
+
+
+def block2_settings(app: dict, **fixed) -> Block2Settings:
+    """Block2Settings from the app's dict plus what the app fixes (participant, eye,
+    screen, seating, background, fixation check, Block 1 folder, setup)."""
+    d = dict(app_settings(app))
+    d["phases"] = tuple(tuple(float(f) for f in ph) for ph in d["phases"])
+    d.update(fixed)
+    return Block2Settings(**d)
+
+
+def parse_rates(text: str) -> Tuple[float, ...]:
+    """'static' -> (0,), '20, 38' -> (20.0, 38.0). Raises ValueError on nonsense."""
+    out = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip().lower().replace("hz", "").strip()
+        if not part:
+            continue
+        out.append(STATIC if part in ("static", "0") else float(part))
+    return tuple(out)
+
+
+def rates_text(rates: Sequence[float]) -> str:
+    return ", ".join("static" if f == STATIC else f"{f:g}" for f in rates)
+
+
+def estimate(settings: Block2Settings, n_places: int) -> Dict[str, float]:
+    """Trials and minutes, for the operator (no setup; a rating adds about 1.5 s: our
+    estimate)."""
+    per_rate = n_places * len(settings.orientations) * settings.repeats
+    patches = sum(per_rate * len(ph) for ph in settings.phases)
+    catches = sum(round(settings.catch_fraction * per_rate * len(ph)) for ph in settings.phases)
+    trials = patches + catches
+    each_s = ((settings.iti_min_ms + settings.iti_max_ms) / 2 + settings.train_ms
+              + settings.response_ms) / 1000.0 + (1.5 if settings.awareness_rating else 0.0)
+    breaks = (trials // settings.break_every if settings.break_every else 0) + len(settings.phases)
+    minutes = (trials * each_s + breaks * 20.0) / 60.0       # ~20 s per break / screen
+    return dict(patches=patches, catches=catches, trials=trials, minutes=minutes)
 
 
 @dataclass(frozen=True)
@@ -401,7 +523,7 @@ def run_block2(settings: Block2Settings, backend: StimulusBackend,
                rng: Optional[random.Random] = None, show_instructions: bool = True,
                fixation_monitor: Optional[FixationMonitor] = None) -> Block2Outcome:
     settings = settings_from_block1(settings)
-    settings.validate()
+    settings.validate(backend.refresh_hz or None)
     rng = rng or random.Random()
     ps = settings.perimetry_settings()
     calibration = calibration or default_calibration(ps)
@@ -635,13 +757,16 @@ def run_block2(settings: Block2Settings, backend: StimulusBackend,
                     f"For the operator. Part {phase + 1} of {len(settings.phases)}: "
                     f"{len(trials)} trials ({n_catch} catch). Screen {refresh:.2f} Hz:\n\n"
                     f"{lines}\n\n{setup['places_from']}.\n"
-                    f"Cover the {'left' if settings.eye == 'R' else 'right'} eye.\n\n"
+                    + "".join(f"NOTE: {x}.\n" for x in patch_differences(settings))
+                    + f"Cover the {'left' if settings.eye == 'R' else 'right'} eye.\n\n"
                     "SPACE = go on")
                 screen_key(
-                    "Keep looking at the  +  in the middle all the time.\n\n"
+                    ("THE STRIPES TEST  (a new task, not the flash test)\n\n"
+                     if phase == 0 else "")
+                    + "Keep looking at the  +  in the middle all the time.\n\n"
                     "A striped patch will "
                     + ("appear" if settings.phases[phase] == (STATIC,) else "flicker")
-                    + " for 2 seconds somewhere around it.\n"
+                    + f" for {settings.train_ms / 1000:g} seconds somewhere around it.\n"
                     + ("Say which way its stripes went, EVERY time:\n\n"
                        if settings.forced_choice else
                        "If you see it, say which way its stripes went:\n\n")
@@ -692,7 +817,9 @@ def _write_csv(path: pathlib.Path, rows: Sequence[dict]) -> None:
         w.writerows(rows)
 
 
-def write_outputs(outcome: Block2Outcome, directory: pathlib.Path) -> pathlib.Path:
+def write_outputs(outcome: Block2Outcome, directory: pathlib.Path,
+                  extra: Optional[dict] = None) -> pathlib.Path:
+    """``extra``: more facts for session.json (e.g. how the run was started)."""
     directory.mkdir(parents=True, exist_ok=True)
     _write_csv(directory / "trials.csv", outcome.rows)
     _write_csv(directory / "summary.csv", outcome.summary())
@@ -708,6 +835,9 @@ def write_outputs(outcome: Block2Outcome, directory: pathlib.Path) -> pathlib.Pa
                 flat_field=outcome.flat_field or dict(NO_FLAT_FIELD),
                 counts=outcome.counts, fixation_monitor=outcome.fixation_monitor,
                 setup=outcome.setup, overall=outcome.overall(),
+                block1_folder=outcome.settings.block1_folder or "",
+                patch_differs_from_block1=patch_differences(outcome.settings),
+                **(extra or {}),
                 honest_limits=["Timing is software self-report, not photodiode-validated.",
                                "Rates are whole frames per reversal: shown_hz, not "
                                "requested_hz, is what was on the screen.",
@@ -739,3 +869,54 @@ def results_text(outcome: Block2Outcome) -> str:
               f"dropped frames: {outcome.counts['dropped_frames']}",
               describe_flat_field(outcome.flat_field)]
     return "\n".join(lines)
+
+
+#: Place groups for the results: Block 1's word for the spot, or the blind spot.
+GROUPS = ("seen", "weak", "not seen", BLIND_SPOT)
+
+
+def _group(place: dict) -> str:
+    if place.get("kind") == BLIND_SPOT:
+        return BLIND_SPOT
+    cat = (place.get("block1_category") or "").lower()
+    if place.get("kind") == THRESHOLD:
+        return "weak" if cat == "weak" else "seen"
+    return "not seen"
+
+
+def results_by_group(folder) -> Dict[str, object]:
+    """From a saved Block 2 folder: % direction right per condition and place group
+    (seen / weak / not seen / blind spot), with the one-sided binomial p against 50 %,
+    and the false presses on catch trials. Trials that did not count (eye off the +,
+    no answer in forced choice) are left out, as in summary.csv."""
+    folder = pathlib.Path(folder)
+    meta = json.loads((folder / "session.json").read_text())
+    group_of = {p["name"]: _group(p) for p in meta.get("places", [])}
+    with open(folder / "trials.csv", newline="") as f:
+        trials = list(csv.DictReader(f))
+    conditions: List[str] = []
+    for t in trials:
+        if t["condition"] not in conditions:
+            conditions.append(t["condition"])
+    rows = []
+    for cond in conditions:
+        ts = [t for t in trials if t["condition"] == cond and t["counts"] == "1"]
+        for g in GROUPS + ("all",):
+            ps = [t for t in ts if t["place"] != CATCH
+                  and (g == "all" or group_of.get(t["place"]) == g)]
+            if not ps:
+                continue
+            answered = [t for t in ps if t["answer"]]
+            right = sum(t["correct"] == "1" for t in answered)
+            p = binomial_p(right, len(answered))
+            rows.append(dict(condition=cond, places=g, patches=len(ps),
+                             answered=len(answered), right=right,
+                             right_pct=_pct(right, len(answered)),
+                             p_vs_50="" if p == "" else float(f"{p:.3g}")))
+    catches = [t for t in trials if t["place"] == CATCH]
+    false = sum(t["seen"] == "1" for t in catches)
+    return dict(rows=rows, catch_trials=len(catches), false_presses=false,
+                false_pct=_pct(false, len(catches)), aborted=bool(meta.get("aborted")),
+                started=meta.get("started", ""),
+                participant=(meta.get("settings") or {}).get("participant_id", ""),
+                eye=(meta.get("settings") or {}).get("eye", ""))

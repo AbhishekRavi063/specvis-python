@@ -26,6 +26,7 @@ from typing import Dict, List, Optional
 PYTHON_DIR = pathlib.Path(__file__).resolve().parents[2]
 DATA_DIR = PYTHON_DIR / "output"
 PERIMETRY_DIR = DATA_DIR / "perimetry"
+BLOCK2_DIR = DATA_DIR / "block2"
 PARTICIPANTS_FILE = DATA_DIR / "participants.json"
 PRESETS_DIR = PYTHON_DIR / "presets"
 PRIOR_TABLE_FILE = PERIMETRY_DIR / "prior_table.csv"
@@ -198,6 +199,10 @@ class Preset:
     description: str
     settings: dict              # partial: only what the preset fixes
     path: Optional[pathlib.Path] = None
+    #: What START runs: "block1" (perimetry; old presets), "both" or "block2".
+    test: str = "block1"
+    #: Block 2's settings (block2.APP_FIELDS); empty = Block 2's defaults.
+    block2: dict = field(default_factory=dict)
 
 
 def list_presets(directory: pathlib.Path = PRESETS_DIR) -> List[Preset]:
@@ -207,20 +212,26 @@ def list_presets(directory: pathlib.Path = PRESETS_DIR) -> List[Preset]:
     for path in sorted(directory.glob("*.json")):
         try:
             d = json.loads(path.read_text())
-            out.append(Preset(d["name"], d.get("description", ""), d.get("settings", {}), path))
+            out.append(Preset(d["name"], d.get("description", ""), d.get("settings", {}), path,
+                              d.get("test") or "block1", d.get("block2") or {}))
         except (OSError, ValueError, KeyError):
             continue
     return out
 
 
 def save_settings_file(path: pathlib.Path, name: str, description: str,
-                       settings: dict) -> pathlib.Path:
-    """A settings file in the preset format -- loadable later, like Specvis's .sset."""
+                       settings: dict, test: str = "block1",
+                       block2: Optional[dict] = None) -> pathlib.Path:
+    """A settings file in the preset format -- loadable later, like Specvis's .sset.
+    ``test`` and ``block2`` (the Test choice and Block 2's settings) are written only
+    when they are not the plain "Block 1 only", so old files stay as they were."""
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     keep = {k: v for k, v in settings.items() if k not in ("participant_id", "eye")}
-    path.write_text(json.dumps(dict(name=name, description=description, settings=keep),
-                               indent=2) + "\n")
+    d = dict(name=name, description=description, settings=keep)
+    if test != "block1" or block2:
+        d.update(test=test, block2=block2 or {})
+    path.write_text(json.dumps(d, indent=2) + "\n")
     return path
 
 
@@ -229,7 +240,8 @@ def load_settings_file(path: pathlib.Path) -> Preset:
     if "settings" not in d:
         raise ValueError("not a ReFreM settings file")
     return Preset(d.get("name", pathlib.Path(path).stem), d.get("description", ""),
-                  d["settings"], pathlib.Path(path))
+                  d["settings"], pathlib.Path(path), d.get("test") or "block1",
+                  d.get("block2") or {})
 
 
 # -- luminance scales (Specvis step 2) -----------------------------------------------

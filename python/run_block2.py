@@ -40,24 +40,9 @@ PERIMETRY = HERE / "output" / "perimetry"
 
 
 def latest_block1(participant: str, eye=None, root: pathlib.Path = PERIMETRY):
-    """This participant's latest Block 1 run that finished (not stopped early), for
-    ``eye`` if given. Folders are <participant>_<eye>_<date>_<time>."""
-    import json
-    best = None
-    for eye_ in ([eye] if eye else ["L", "R"]):
-        for d in root.glob(f"{participant}_{eye_}_*"):
-            rest = d.name[len(participant) + 3:]
-            if not (len(rest) == 15 and rest[8] == "_" and rest.replace("_", "").isdigit()):
-                continue
-            try:
-                meta = json.loads((d / "session.json").read_text())
-            except (OSError, ValueError):
-                continue
-            if meta.get("aborted") or not (d / "summary.csv").exists():
-                continue
-            if best is None or rest > best[0]:
-                best = (rest, d)
-    return best[1] if best else None
+    """This participant's latest finished Block 1 run (shared with the app)."""
+    from specvis.procedure.block2 import latest_block1 as find
+    return find(participant, eye, root)
 
 
 def main() -> int:
