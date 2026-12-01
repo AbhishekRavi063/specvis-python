@@ -219,7 +219,11 @@ class PerimetrySettings:
     miss_extra_pause_ms: float = 300.0    # SITA Fast's extra pause after a "not seen"
     early_press_ms: float = 180.0         # a press sooner than this after onset is a false press
     post_process: bool = True             # re-estimate with the measured false-answer rates
-    practice_trials: int = 3
+    #: The practice block after the calibration and instructions (1 Dec, late): this
+    #: many trials (0-10; 0 = none) of the test patch near the + -- about half at the
+    #: strongest contrast, half 12 dB fainter, plus 1-2 blanks -- with feedback after
+    #: each. Never used in thresholds or the reliability checks.
+    practice_trials: int = 8
     break_every_trials: int = 60
 
     # Catch trials and validity (untitled.py)
@@ -265,17 +269,12 @@ class PerimetrySettings:
     #: search found (the search's point can sit near an edge).
     blind_spot_remap_deg: float = 1.0
     blind_spot_verify_repeats: int = 3        # the centre must be missed this many times
-    #: 1 Dec (lab, 30 Nov: 4 healthy eyes never saw the map patch above and below the
-    #: blind spot, ~16-17 deg out): the MAP STIMULUS, used by the search, the map, the
-    #: centre check and the probe (not by the test, nor by the blind-spot catch trials).
-    #: Contrast: the strongest the screen gives (clipped to it). Stripes: 1.5 c/deg (our
-    #: suggestion) -- peripheral and blurred eyes lose far less contrast at 1.5 than at
-    #: 4 c/deg, and the blind spot is blind to every frequency. Size 0 = the test
-    #: patch's; a different size is corrected for (the oval is where the MAP patch's
-    #: centre is missed, so it is grown by map radius - test radius).
+    #: The contrast of the search, map, centre-check and probe patches (1 Dec): the
+    #: strongest the screen gives (clipped to it). They are the TEST patch (1 Dec, late:
+    #: one stimulus only, the study's own -- the separate 1.5 c/deg map patch is gone);
+    #: only the contrast differs. (Old settings files with blind_spot_map_cpd /
+    #: blind_spot_map_diameter_deg still load: unknown keys are ignored.)
     blind_spot_map_contrast: float = 0.99
-    blind_spot_map_cpd: float = 1.5
-    blind_spot_map_diameter_deg: float = 0.0
     #: An edge needs the patch seen 2 of 3 times at the same spot (was: twice running,
     #: which a near-threshold patch rarely manages before 6 deg). False = twice running.
     blind_spot_edge_two_of_three: bool = True
@@ -287,6 +286,11 @@ class PerimetrySettings:
     #: (glasses / lens power, the patch on the other eye, the chin rest). Misses on one
     #: side only are recorded (hemianopia) and the test goes on.
     visibility_check: bool = True
+    #: Display only (1 Dec, late; off = 0): points at or beyond this eccentricity that
+    #: were not seen at the strongest contrast are drawn hatched grey, "beyond test
+    #: range", instead of red -- a healthy eye does not see a 4 c/deg patch out there
+    #: either. Thresholds, dB values, summary.csv and validity are unchanged.
+    healthy_limit_ecc_deg: float = 0.0
     #: The correction worn for this test (Step 1, the participant's record): worn (one
     #: of CORRECTIONS), lens_power_d, and the tested eye's sphere_d, cylinder_d,
     #: axis_deg. Recorded only; it changes no score. Never saved in presets.
@@ -482,9 +486,10 @@ class PerimetrySettings:
                                "the first, 4 or 8 directions and at least 1 check")
         if not 0 < self.blind_spot_map_contrast <= 1:
             raise SessionError("the map patch's contrast must be above 0 and at most 1")
-        if self.blind_spot_map_cpd <= 0 or self.blind_spot_map_diameter_deg < 0:
-            raise SessionError("the map patch needs stripes above 0 c/deg and a size of 0 "
-                               "(= the test patch's) or more")
+        if self.healthy_limit_ecc_deg < 0:
+            raise SessionError("the test-range limit must be 0 (off) or a distance in deg")
+        if not 0 <= self.practice_trials <= 10:
+            raise SessionError("practice trials must be 0 to 10 (0 = no practice)")
         if self.strong_check_max_ecc_deg <= 0:
             raise SessionError("the strong checks' largest distance from the + must be "
                                "above 0")
@@ -996,6 +1001,13 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         backend.fixation_colour = settings.fixation_colour
     rng = rng or random.Random()
     use_table = prior_table if (prior_table is not None and not settings.pilot_mode) else None
+    no_table_note = ""
+    if use_table is not None and abs(table_cpd(use_table) - settings.spatial_frequency_cpd) > 1e-9:
+        # A normal table belongs to one stimulus: never use a 4 c/deg table for another.
+        no_table_note = (f"no normal table for {settings.spatial_frequency_cpd:g} c/deg (the "
+                         f"table is for {table_cpd(use_table):g} c/deg)")
+        print(no_table_note, flush=True)
+        use_table = None
 
     # -- geometry: tangent placement, central scale for the patch -----------------
     width_px, height_px = backend.size_px
@@ -1059,20 +1071,16 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             image = dither_8bit(image, noise)
         return Texture(image, to_px(x, y))
 
-    # The map stimulus (1 Dec): search, map, centre check, probe.
-    map_diameter = settings.blind_spot_map_diameter_deg or settings.diameter_degrees
-    map_base = GaborParameters(map_diameter, settings.blind_spot_map_cpd,
-                               settings.orientation_degrees, 0.0, map_diameter / 6.0,
-                               mean_luminance, 1.0)
+    # The search, map, centre check, strong checks and probe: the TEST patch (one
+    # stimulus only), at the map's contrast. Logged with the saved map, so a map made
+    # with another patch is never reused.
     map_contrast = min(settings.blind_spot_map_contrast, float(db_range["strongest_contrast"]))
-    #: The oval is where the map patch's centre is missed; a grid patch of another size
-    #: is missed over an area larger by (map radius - test radius).
-    radius_correction = (map_diameter - settings.diameter_degrees) / 2.0
-    map_stimulus = dict(map_cpd=settings.blind_spot_map_cpd, map_diameter_deg=map_diameter,
+    map_stimulus = dict(map_cpd=settings.spatial_frequency_cpd,
+                        map_diameter_deg=settings.diameter_degrees,
                         contrast=round(map_contrast, 4))
 
     def map_texture(x: float, y: float, contrast: Optional[float] = None) -> Texture:
-        return texture(x, y, map_contrast if contrast is None else contrast, map_base)
+        return texture(x, y, map_contrast if contrast is None else contrast)
 
     # -- fixation monitor ---------------------------------------------------------------
     def to_deg(px: float, py: float) -> Tuple[float, float]:
@@ -1987,7 +1995,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 shown[which] += 1
                 seen_n[which] += int(bool(seen))
                 log(SEARCH_CHECK, None, q.x_deg, q.y_deg, map_contrast,
-                    bool(seen), rt, f"{which} side", stim=map_base)
+                    bool(seen), rt, f"{which} side")
 
             def missed_every_time(x: float, y: float) -> bool:
                 nonlocal flashes, side
@@ -1995,7 +2003,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     seen, rt = present(map_texture(x, y))
                     flashes += 1
                     log(BLIND_SPOT_SEARCH, None, x, y, map_contrast,
-                        bool(seen), rt, f"attempt {attempts}", stim=map_base)
+                        bool(seen), rt, f"attempt {attempts}")
                     if flashes % 2 == 1:          # a strong patch after every other one
                         check(side)
                         side = "nasal" if side == "temporal" else "temporal"
@@ -2068,7 +2076,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         for _ in range(3):
             seen, rt = present(map_texture(x, y))
             log(kind, None, x, y, map_contrast, bool(seen), rt,
-                note + (" " + FIXATION_BREAK if seen is None else ""), stim=map_base)
+                note + (" " + FIXATION_BREAK if seen is None else ""))
             if seen is not None:
                 return seen
         return None
@@ -2080,7 +2088,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         q = rng.choice(pool)
         seen, rt = present(map_texture(q.x_deg, q.y_deg))
         log(SEARCH_CHECK, None, q.x_deg, q.y_deg, map_contrast, bool(seen), rt,
-            "map: strong patch on the other side", stim=map_base)
+            "map: strong patch on the other side")
 
     def confirm_stop() -> bool:
         """Escape is often pressed by mistake: ask before stopping the whole test."""
@@ -2289,9 +2297,6 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             return None, "the oval's centre is far from the point found", edges
         if not centre_missed(oval[0], oval[1]):
             return None, "the oval's centre was seen", edges
-        if radius_correction:
-            oval = (oval[0], oval[1], max(0.1, oval[2] + radius_correction),
-                    max(0.1, oval[3] + radius_correction))
         return oval, "", edges
 
     def locate_blind_spot() -> None:
@@ -2299,11 +2304,17 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         map. Without one (not found, or a blind half of the field around it) the
         average box and position stay, and the map says why."""
         saved = saved_blind_spot or {}
+        # Reused only if made with this same patch (stripes and size); a map without
+        # that record, or made with the 1.5 c/deg map patch (a020a0f), is mapped again.
         same_stimulus = all(
             abs(float(saved.get(k, -1)) - float(v)) < 1e-6
-            for k, v in dict(map_stimulus, patch_diameter_deg=settings.diameter_degrees).items())
+            for k, v in (("map_cpd", settings.spatial_frequency_cpd),
+                         ("map_diameter_deg", settings.diameter_degrees),
+                         ("patch_diameter_deg", settings.diameter_degrees)))
         if not same_stimulus and saved.get("status") in ("mapped", "reused"):
-            blind_spot_map["saved_map_not_reused"] = "made with another map stimulus"
+            blind_spot_map["saved_map_not_reused"] = "made with another patch"
+            print("blind-spot map: saved map was made with another patch: mapping again",
+                  flush=True)
         if (saved.get("status") in ("mapped", "reused") and saved.get("eye") == settings.eye
                 and same_stimulus):
             cx, cy = saved["centre_xy"]
@@ -2322,7 +2333,6 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             blind_spot_map.update(
                 participant_id=settings.participant_id, eye=settings.eye, attempts=attempts,
                 edges=edges, patch_diameter_deg=settings.diameter_degrees, **map_stimulus,
-                radius_correction_deg=round(radius_correction, 3),
                 viewing_distance_mm=settings.viewing_distance_mm,
                 step_deg=settings.blind_spot_map_step_deg,
                 start_deg=settings.blind_spot_map_start_deg,
@@ -2486,6 +2496,113 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
 
     practice_note: Dict[str, object] = {}
     visibility: Dict[str, object] = {}
+    PRACTICE_MEDIUM_DB = 12.0          # the fainter practice patches: 12 dB below the strongest
+    FEEDBACK_MS = 800.0
+
+    def practice_trials_plan() -> List[Tuple[Optional[float], Optional[float], float]]:
+        """(x, y, contrast) per practice trial; (None, None, 0) = a blank. Test points
+        within strong_check_max_ecc_deg of the +, round the four quadrants, never in the
+        blind spot (the grid's blind-spot points are not test points); about half at
+        the strongest contrast, half 12 dB fainter; 1 blank (2 from 6 trials on)."""
+        n = settings.practice_trials
+        blanks = 0 if n < 2 else (1 if n < 6 else 2)
+        strongest = float(db_range["strongest_contrast"])
+        medium = strongest * 10 ** (-PRACTICE_MEDIUM_DB / 20.0)
+        near = [p for p in points if math.hypot(p.x_deg, p.y_deg)
+                <= settings.strong_check_max_ecc_deg + 1e-9]
+        near = near or sorted(points, key=lambda p: math.hypot(p.x_deg, p.y_deg))[:4]
+        quads: Dict[Tuple[bool, bool], List[PerimetryPoint]] = {}
+        for p in near:
+            quads.setdefault(p.quadrant, []).append(p)
+        order = sorted(quads)
+        rng.shuffle(order)
+        plan = []
+        for i in range(n - blanks):
+            q = rng.choice(quads[order[i % len(order)]])
+            plan.append((q.x_deg, q.y_deg, strongest if i % 2 == 0 else medium))
+        plan += [(None, None, 0.0)] * blanks
+        rng.shuffle(plan)
+        return plan
+
+    def practice_once(attempt: int) -> Dict[str, int]:
+        """One practice round, with feedback after each trial."""
+        got = dict(trials=0, seen=0, missed=0, blanks=0, blanks_pressed=0, eye_moved=0)
+        for x, y, c in practice_trials_plan():
+            blank_trial = x is None
+            tex = Texture(blank, centre) if blank_trial else texture(x, y, c)
+            seen, rt = present(tex)
+            got["trials"] += 1
+            if seen is None:
+                got["eye_moved"] += 1
+                feedback = "Please keep looking at the +"
+            elif blank_trial:
+                got["blanks"] += 1
+                got["blanks_pressed"] += int(seen)
+                feedback = "There was no patch that time" if seen else ""
+            elif seen:
+                got["seen"] += 1
+                feedback = "Seen ✓"
+            else:
+                got["missed"] += 1
+                feedback = "There was a patch: you missed it. That's OK, keep looking at the +"
+            if feedback and not (seen is None and settings.fixation_feedback and watching):
+                backend.show_message(feedback, FEEDBACK_MS, fixation=fixation)
+            log(PRACTICE, None, x, y, c, bool(seen), rt,
+                " ".join(v for v in (FIXATION_BREAK if seen is None else "",
+                                     "blank" if blank_trial else "",
+                                     f"attempt {attempt}",
+                                     f"feedback: {feedback}" if feedback else "") if v))
+        return got
+
+    def practice_block(show_again: Optional[Callable[..., None]]) -> None:
+        """The practice block (1 Dec, late), then a clear start of the real test. Passed
+        unless 3 or more patches were missed or a blank was pressed twice: then the
+        instructions again and one more round; failed again, the operator chooses.
+        The main test's random numbers and counts are put back afterwards, so the
+        practice never changes thresholds, the catch-trial rates or validity."""
+        state, before = rng.getstate(), dict(counts)
+        rounds: List[Dict[str, int]] = []
+
+        def passed(r: Dict[str, int]) -> bool:
+            return r["missed"] < 3 and r["blanks_pressed"] < 2
+
+        rounds.append(practice_once(1))
+        if not passed(rounds[-1]):
+            practice_note["repeated"] = True
+            if show_again is not None:
+                show_again(again=True)
+            rounds.append(practice_once(2))
+        while not passed(rounds[-1]):
+            key = backend.show_screen(
+                "For the operator. Practice not passed: explain the task again.\n\n"
+                f"{seen_key.upper()} = start anyway     R = practice again     "
+                f"{abort_key.upper()} = stop", keys=[seen_key, "r", abort_key])
+            if key == abort_key:
+                if confirm_stop():
+                    practice_note["operator_choice"] = "stopped"
+                    raise Aborted
+                continue
+            if key == seen_key:
+                practice_note["operator_choice"] = "started anyway"
+                break
+            practice_note["operator_choice"] = "practised again"
+            rounds.append(practice_once(len(rounds) + 1))
+        dropped_frames = counts["dropped_frames"] - before["dropped_frames"]
+        counts.clear()
+        counts.update(before, dropped_frames=before["dropped_frames"] + dropped_frames)
+        rng.setstate(state)
+        practice_note.update(rounds=rounds, trials=sum(r["trials"] for r in rounds),
+                             seen=sum(r["seen"] for r in rounds),
+                             missed=sum(r["missed"] for r in rounds),
+                             blanks_pressed=sum(r["blanks_pressed"] for r in rounds),
+                             repeated=len(rounds) > 1, passed=passed(rounds[-1]))
+        if show_again is not None:
+            key = backend.show_screen(
+                "Practice finished.\n\nThe real test starts now. There will be no more "
+                f"messages.\n\nPress {seen_key.upper()} to start.", keys=[seen_key, abort_key])
+            if key == abort_key and confirm_stop():
+                raise Aborted
+            need_settle(settings.resume_delay_ms)
 
     def check_visibility() -> None:
         """Strong test patches (the test's own stripes, the strongest contrast) at 3 deg
@@ -2573,26 +2690,10 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 raise Aborted
             need_settle(settings.resume_delay_ms)
 
-        def practice(note: str = "") -> int:
-            """The practice patches; returns how many were missed."""
-            missed = 0
-            for _ in range(0 if settings.setup_only else settings.practice_trials):
-                p = rng.choice(seeds or points)
-                seen, rt = present(texture(p.x_deg, p.y_deg, settings.high_contrast))
-                missed += int(seen is False)
-                log(PRACTICE, None, p.x_deg, p.y_deg, settings.high_contrast, bool(seen), rt,
-                    " ".join(x for x in (FIXATION_BREAK if seen is None else "", note) if x))
-            return missed
-
         if show_instructions and not (settings.setup_only and not settings.blind_spot_search):
             instructions()
-        # 1 Dec: 2 or more practice patches missed -> the instructions again, and the
-        # practice once more (it used to go straight on).
-        if practice() >= 2 and settings.practice_trials >= 2:
-            practice_note["repeated"] = True
-            if show_instructions:
-                instructions(again=True)
-            practice("practice again")
+        if settings.practice_trials and not settings.setup_only:
+            practice_block(instructions if show_instructions else None)
 
         if settings.visibility_check and not settings.setup_only:
             check_visibility()
@@ -2730,7 +2831,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         settings=settings, points=points, dropped_points=dropped, trial_rows=rows,
         counts=counts, screen=screen, measured_refresh_hz=refresh,
         calibration_source=calibration.source, calibrated=calibration.calibrated,
-        prior_table_source=(use_table.source if use_table is not None else
+        prior_table_source=(use_table.source if use_table is not None else no_table_note or
                             ("not used (pilot mode)" if settings.pilot_mode else "none")),
         aborted=aborted, started=started, duration_s=time.perf_counter() - t0,
         point_px={p.index: to_px(p.x_deg, p.y_deg) for p in points},
@@ -2785,6 +2886,18 @@ def categorise(outcome: PerimetryOutcome, p: PerimetryPoint,
     return WEAK if 10 ** value_log > outcome.settings.weak_contrast else SEEN
 
 
+def stimulus_text(s) -> str:
+    """The patch in a few words: "2° · 4 c/°" (from settings or a settings dict)."""
+    get = (lambda k, d: s.get(k, d)) if isinstance(s, dict) else (lambda k, d: getattr(s, k, d))
+    return f"{float(get('diameter_degrees', 2.0)):g}° · {float(get('spatial_frequency_cpd', 4.0)):g} c/°"
+
+
+def table_cpd(table) -> float:
+    """The stimulus a normal table was made with (tables before 1 Dec: all 4 c/deg)."""
+    v = getattr(table, "spatial_frequency_cpd", None)
+    return 4.0 if v is None else float(v)
+
+
 def correction_text(c: Optional[dict]) -> str:
     """The correction worn, in a few words ("" when not recorded)."""
     c = c or {}
@@ -2807,7 +2920,7 @@ def summary_rows(outcome: PerimetryOutcome, table: Optional[PriorTable] = None) 
     common = dict(participant=s.participant_id, eye=s.eye, pilot_mode=s.pilot_mode,
                   extent=s.extent, session_valid=outcome.valid,
                   method=STRATEGY_NAMES.get(s.strategy, ZEST),
-                  correction=correction_text(s.correction))
+                  correction=correction_text(s.correction), stimulus=stimulus_text(s))
     rows = []
     for p in outcome.points:
         r = p.zest.result()
@@ -2981,6 +3094,7 @@ def _meta(outcome: PerimetryOutcome) -> dict:
                         average_xy=list(blind_spot_position(s)),
                         search=outcome.blind_spot_search,
                         map=outcome.blind_spot_map),
+        stimulus=stimulus_text(s),
         visibility_check=outcome.visibility,
         practice=outcome.practice,
         correction=dict(s.correction or {}),

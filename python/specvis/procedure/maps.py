@@ -129,6 +129,9 @@ def _title(meta: Optional[dict]) -> Tuple[str, str]:
         bits.append("pilot mode")
     if not meta.get("calibration", {}).get("calibrated", False):
         bits.append("contrast nominal (screen not calibrated)")
+    if s.get("spatial_frequency_cpd") or meta.get("stimulus"):
+        from .perimetry import stimulus_text
+        bits.append(meta.get("stimulus") or stimulus_text(s))
     corr = meta.get("correction") or s.get("correction") or {}
     if corr.get("worn"):
         from .perimetry import correction_text
@@ -242,6 +245,41 @@ def _blind_spot_edges_only(ax, meta: Optional[dict], to_xy, zorder: int) -> str:
     return f"blind spot {state}: {len(found)} edge(s) found"
 
 
+def healthy_limit(meta: Optional[dict]) -> float:
+    """settings.healthy_limit_ecc_deg (0 = off): display only."""
+    try:
+        return float(((meta or {}).get("settings") or {}).get("healthy_limit_ecc_deg") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def beyond_range(row: dict, meta: Optional[dict]) -> bool:
+    """A point not seen at the strongest contrast, at or beyond the test's healthy
+    range (healthy_limit_ecc_deg): drawn "beyond test range", not as blind."""
+    limit = healthy_limit(meta)
+    if not limit or (row.get("category") or "") != "blind":
+        return False
+    return math.hypot(float(row["x_deg"]), float(row["y_deg"])) >= limit - 1e-9
+
+
+BEYOND_TEXT = "beyond test range"
+
+
+def stimulus_mismatch(meta_a: Optional[dict], meta_b: Optional[dict]) -> str:
+    """Why two runs must not be compared (another patch size or stripe frequency), or
+    "" when they used the same stimulus."""
+    out = []
+    a = (meta_a or {}).get("settings") or {}
+    b = (meta_b or {}).get("settings") or {}
+    for key, name, unit in (("spatial_frequency_cpd", "stripes", " c/°"),
+                            ("diameter_degrees", "patch size", "°")):
+        va, vb = float(a.get(key, 4.0 if "freq" in key else 2.0)), \
+            float(b.get(key, 4.0 if "freq" in key else 2.0))
+        if abs(va - vb) > 1e-9:
+            out.append(f"{name} {va:g}{unit} vs {vb:g}{unit}")
+    return ("DIFFERENT STIMULI, do not compare these maps: " + ", ".join(out)) if out else ""
+
+
 def framed(meta: Optional[dict]) -> bool:
     """Glasses or a trial lens worn: a frame can cut off the far field."""
     worn = ((meta or {}).get("correction") or (meta or {}).get("settings", {})
@@ -297,9 +335,16 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
                                     facecolor=fill, edgecolor=edge, linewidth=1.2,
                                     hatch=hatch))
 
+    n_beyond = 0
     for r in rows:
         cat = r.get("category", "not_finished") or "not_finished"
         cx, cy = col[float(r["x_deg"])], row[float(r["y_deg"])]
+        if beyond_range(r, meta):
+            n_beyond += 1
+            box(cx, cy, "#F1EFE8", "#888780", hatch="\\\\")
+            ax.text(cx, cy, "beyond\ntest range", ha="center", va="center", fontsize=8,
+                    color="#444441", bbox=dict(facecolor="#F1EFE8", edgecolor="none", pad=1))
+            continue
         box(cx, cy, _FILL.get(cat, "#FFFFFF"), _EDGE.get(cat, INK))
         ink = _TEXT.get(cat, INK)
         n = r.get("trials", "")
@@ -345,12 +390,17 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
     valid = bool(meta and meta.get("session_valid") and not meta.get("aborted"))
     _heading(ax, head, sub, "#0F6E56" if valid else "#A32D2D")
     cats = [c for c in ("seen", "weak", "blind", "not_finished")
-            if any((r.get("category") or "not_finished") == c for r in rows)]
+            if any((r.get("category") or "not_finished") == c and not beyond_range(r, meta)
+                   for r in rows)]
     names = _names(meta)
     handles = [Patch(facecolor=_FILL[c], edgecolor=_EDGE[c], label=names[c]) for c in cats]
     if dropped_points:
         handles.append(Patch(facecolor="white", edgecolor="#B4B2A9", hatch="///",
                              label="blind spot (not tested)"))
+    if n_beyond:
+        handles.append(Patch(facecolor="#F1EFE8", edgecolor="#888780", hatch="\\\\",
+                             label=f"{BEYOND_TEXT}: not seen at max, {healthy_limit(meta):g}° "
+                                   "or more out (healthy eyes miss it too)"))
     if has_oval:
         from matplotlib.lines import Line2D
         if "not mapped" in has_oval or "stopped" in has_oval:
@@ -367,7 +417,8 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
                 ax.text(cx + 0.4, cy + 0.4, "*", ha="right", va="top", fontsize=12,
                         color="#5F5E5A", zorder=8)
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.11),
-              ncol=min(5 if not has_oval else 2, len(handles)), frameon=False, fontsize=10)
+              ncol=min(5 if not (has_oval or n_beyond) else 2, len(handles)), frameon=False,
+              fontsize=10)
     fig.text(0.5, 0.01, "Big number = sensitivity in contrast dB (higher = better).   "
              "Small line = the faintest contrast seen, and n = patches shown there."
              + (f"\n* {FRAME_NOTE}" if framed(meta) else ""),
@@ -426,9 +477,21 @@ def draw_contour_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
                                    max(dy) - min(dy) + 3.2, facecolor="#FFFFFF",
                                    edgecolor="#5F5E5A", hatch="///", linewidth=0.8,
                                    zorder=3))
+    beyond = [(x, y) for x, y, db, cat in points if cat == "blind" and healthy_limit(meta)
+              and math.hypot(x, y) >= healthy_limit(meta) - 1e-9]
+    for x, y in beyond:
+        ax.add_patch(plt.Circle((x, y), 1.6, facecolor="#F1EFE8", edgecolor="#888780",
+                                hatch="\\\\", linewidth=0.8, zorder=5))
+    if beyond:
+        ax.annotate(f"hatched grey = {BEYOND_TEXT}: not seen at max, "
+                    f"{healthy_limit(meta):g}° or more out (healthy eyes miss it too)",
+                    (0, 0), xycoords="axes fraction", xytext=(0, -52),
+                    textcoords="offset points", fontsize=9, color="#5F5E5A")
     if show_values:
         for x, y, db, cat in points:
-            ax.text(x, y, "not seen" if cat == "blind" else f"{db:.0f}", ha="center",
+            label = ("beyond" if (x, y) in beyond else "not seen") if cat == "blind" \
+                else f"{db:.0f}"
+            ax.text(x, y, label, ha="center",
                     va="center", fontsize=9, color=INK, zorder=6,
                     bbox=dict(boxstyle="round,pad=0.18", facecolor="white", alpha=0.85,
                               edgecolor="none"))

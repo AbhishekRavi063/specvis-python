@@ -22,6 +22,13 @@ from specvis.procedure.fixation import (FIX_TRACKER, FixationMonitor,  # noqa: E
 from specvis.procedure.perimetry import (FULL_THRESHOLD, H24_2_CENTRAL,  # noqa: E402
                                          TRACKER_CAL_POINTS, PerimetrySettings, run_perimetry,
                                          write_outputs)
+
+
+# These checks are about the main test; the practice block (1 Dec) has its own tests
+# (test_practice_and_stimulus.py), so it is off here.
+@__import__("dataclasses").dataclass
+class PerimetrySettings(PerimetrySettings):  # noqa: F811
+    practice_trials: int = 0
 from sim_observer import Observer, W, H, healthy, right_hemianopia  # noqa: E402
 
 ok = True

@@ -32,7 +32,8 @@
     "post_blink_delay_ms": 300.0,
     "tracker_monocular_calibration": true,
     "blind_spot_map": true,
-    "blind_spot_probe": true
+    "blind_spot_probe": true,
+    "practice_trials": 8
   },
   "test": "both",
   "block2": {}

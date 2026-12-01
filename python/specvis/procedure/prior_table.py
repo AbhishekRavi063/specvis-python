@@ -97,6 +97,9 @@ class PriorEntry:
 class PriorTable:
     entries: Dict[Tuple[float, float], PriorEntry] = field(default_factory=dict)
     source: str = ""
+    #: The patch's stripe frequency the table was made with (None: made before 1 Dec,
+    #: when every session was 4 c/deg). A table is only used for the same stimulus.
+    spatial_frequency_cpd: Optional[float] = None
 
     def lookup(self, eye: str, x_deg: float, y_deg: float) -> Optional[float]:
         """Starting guess (log10 contrast) for this eye and point, or None."""
@@ -118,6 +121,8 @@ class PriorTable:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", newline="") as f:
             f.write(f"# ReFreM perimetry normal table. {self.source}\n")
+            if self.spatial_frequency_cpd is not None:
+                f.write(f"# stimulus_cpd {self.spatial_frequency_cpd:g}\n")
             w = csv.writer(f)
             w.writerow(COLUMNS)
             def db(v):            # log10 contrast -> dB; a spread scales without the sign
@@ -133,8 +138,13 @@ class PriorTable:
     def load(cls, path: pathlib.Path) -> "PriorTable":
         path = pathlib.Path(path)
         entries = {}
+        cpd = None
         with path.open() as f:
-            lines = [line for line in f if not line.startswith("#")]
+            raw = list(f)
+        for line in raw:
+            if line.startswith("# stimulus_cpd "):
+                cpd = float(line.split()[2])
+        lines = [line for line in raw if not line.startswith("#")]
         for row in csv.DictReader(lines):
             def num(name, scale=1.0):
                 v = row.get(name) or ""
@@ -147,7 +157,7 @@ class PriorTable:
                           num("hill_log10"))
             entries[(float(row["x_temporal_deg"]), float(row["y_deg"]))] = PriorEntry(
                 int(row["n_participants"]), int(row["n_sessions"]), *values)
-        return cls(entries, f"{path.name} ({cls._people(entries)} people)")
+        return cls(entries, f"{path.name} ({cls._people(entries)} people)", cpd)
 
     @staticmethod
     def _people(entries: Dict[Tuple[float, float], PriorEntry]) -> int:
@@ -181,8 +191,19 @@ def build_prior_table(summary_paths: Iterable[pathlib.Path],
     messages: List[str] = []
     frequencies = set()
     used = 0
+    summary_paths = [pathlib.Path(p) for p in summary_paths]
+    # One stimulus per table (1 Dec): the most common stripe frequency; others skipped.
+    counts: Dict[float, int] = {}
     for path in summary_paths:
-        path = pathlib.Path(path)
+        f_ = _spatial_frequency(path) or 4.0
+        counts[f_] = counts.get(f_, 0) + 1
+    target = max(counts, key=lambda f_: (counts[f_], f_ == 4.0)) if counts else 4.0
+    for path in summary_paths:
+        if (_spatial_frequency(path) or 4.0) != target:
+            messages.append(f"skipped {path.parent.name}: made with "
+                            f"{_spatial_frequency(path):g} c/deg, the table is for "
+                            f"{target:g} c/deg (never mix stimuli)")
+            continue
         with path.open() as f:
             rows = list(csv.DictReader(f))
         if not rows:
@@ -241,8 +262,9 @@ def build_prior_table(summary_paths: Iterable[pathlib.Path],
     table = PriorTable(entries, f"built {time.strftime('%Y-%m-%d')} from {used} sessions, "
                                 f"{len(per_person)} people"
                                 + (", hill-of-vision smoothed" if hill else ""))
+    table.spatial_frequency_cpd = target
     if hill:
-        sf = frequencies.pop() if len(frequencies) == 1 else None
+        sf = next(iter(frequencies)) if len(frequencies) == 1 else None
         messages.append("hill of vision fitted: " + hill.describe(sf))
     return table, messages
 

@@ -167,7 +167,9 @@ def run(threshold, seed, eye="R", settings_overrides=None, **kw):
     values = dict(participant_id=kw.pop("pid", f"SIM{seed}"), eye=eye,
                   screen_width_mm=WIDTH_MM, viewing_distance_mm=DIST_MM,
                   pilot_mode=kw.pop("pilot_mode", True), extent=kw.pop("extent", FULL),
-                  strategy=SITA_FAST)
+                  strategy=SITA_FAST,
+                  # the practice block (1 Dec) is tested on its own; off here unless asked
+                  practice_trials=0)
     values.update(settings_overrides or {})
     settings = PerimetrySettings(**values)
     table = kw.pop("table", None)

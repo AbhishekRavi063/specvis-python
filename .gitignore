@@ -32,6 +32,7 @@ Results/
 *.odt
 *.txt
 !/README.md
+!/docs/stimulus_frequency_note.md
 !python/requirements.txt
 !python/requirements*.txt
 

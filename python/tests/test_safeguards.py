@@ -18,6 +18,13 @@ from specvis.procedure.fixation import (FIX_BLIND_SPOT, FIX_MOUSE, FIX_TRACKER, 
 from specvis.procedure.perimetry import (BLIND, SEEN, WEAK, FULL, ZEST_FULL,  # noqa: E402
                                          PerimetrySettings, categorise, run_perimetry,
                                          write_outputs)
+
+
+# These checks are about the main test; the practice block (1 Dec) has its own tests
+# (test_practice_and_stimulus.py), so it is off here.
+@__import__("dataclasses").dataclass
+class PerimetrySettings(PerimetrySettings):  # noqa: F811
+    practice_trials: int = 0
 from specvis.procedure.prior_table import build_prior_table  # noqa: E402
 from specvis.procedure.session import SessionError  # noqa: E402
 from sim_observer import (DIST_MM, H, W, WIDTH_MM, Observer, healthy,  # noqa: E402

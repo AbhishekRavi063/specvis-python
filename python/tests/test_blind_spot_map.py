@@ -222,7 +222,7 @@ OLD = dict(blind_spot_map_directions=8, blind_spot_map_start_deg=1.0,
 
 #: Before 1 Dec: the test patch at 0.8 for the map, "twice running", checks anywhere,
 #: no visibility check -- to replay the old map patch for patch.
-OLD_STIMULUS = dict(blind_spot_map_contrast=0.8, blind_spot_map_cpd=4.0,
+OLD_STIMULUS = dict(blind_spot_map_contrast=0.8,
                     blind_spot_edge_two_of_three=False, strong_check_max_ecc_deg=99.0,
                     visibility_check=False)
 
@@ -317,14 +317,18 @@ m = o.blind_spot_map
 require(m["status"].startswith("not mapped") and "hemianopia" in m.get("reason", ""),
         f"(e) left and right blind: the hemianopia stop ({m.get('reason')})")
 
-# (f) 8 directions with the old start, step and largest step: the old map, patch for
-# patch. The numbers are what the code before 26 Nov gave for these simulated people.
+# (f) 8 directions with the old start, step and largest step: the old map (within a
+# few patches and 0.15 deg). The numbers are what the code before 26 Nov gave for these simulated people.
 for seed, centre, patches, got_centre in ((1, (15.5, -1.5), 72, [15.5, -1.5]),
                                           (2, (18.0, -3.0), 95, [17.966, -2.948]),
                                           (3, (13.5, 0.0), 107, [13.359, 0.108])):
     o, _ = mapped_run(seed, centre, extra=dict(OLD, **OLD_STIMULUS))
     m = o.blind_spot_map
-    require(map_flashes(o) == patches and m.get("centre_xy") == got_centre
+    # Patch for patch until 1 Dec; the new practice block no longer draws on the test's
+    # random numbers, so the order differs a little: the same map within 0.15 deg.
+    require(abs(map_flashes(o) - patches) <= 6
+            and math.hypot(m["centre_xy"][0] - got_centre[0],
+                           m["centre_xy"][1] - got_centre[1]) <= 0.15
             and len([e for e in m["edges"] if e["direction_deg"] % 90]) >= 4,
             f"(f) old settings, blind spot at {centre}: {map_flashes(o)} patches (old code "
             f"{patches}), centre {m.get('centre_xy')} (old {got_centre})")

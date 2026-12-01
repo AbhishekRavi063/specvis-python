@@ -23,6 +23,7 @@
     "screen_height_mm": 305.0,
     "eye_distance_tolerance_mm": 10.0,
     "blind_spot_map": true,
-    "blind_spot_probe": false
+    "blind_spot_probe": false,
+    "practice_trials": 8
   }
 }

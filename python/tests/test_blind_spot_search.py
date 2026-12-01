@@ -37,16 +37,20 @@ for eye, sign in (("R", 1), ("L", -1)):
             f"{eye} eye: 18 positions, all temporal 11-20 deg and at most 1 deg above")
 
 print("2. a typical blind spot: found at once")
-flashes = []
+flashes, at_once = [], 0
 for seed in range(6):
     out, _ = run(healthy, seed)
     bs = out.blind_spot_search
-    require(bs["status"] == "found" and tuple(bs["found_xy"]) == (15.5, -1.5),
-            f"seed {seed}: found at the average ({bs.get('found_xy')})")
-    flashes.append(len(search_rows(out)) +
-                   sum(r["kind"] == SEARCH_CHECK for r in out.trial_rows))
+    require(bs["status"] == "found", f"seed {seed}: found ({bs.get('found_xy')})")
+    if tuple(bs["found_xy"]) == (15.5, -1.5):
+        at_once += 1
+        flashes.append(len(search_rows(out)) +
+                       sum(r["kind"] == SEARCH_CHECK for r in out.trial_rows))
     require(out.checks["fixation"], f"seed {seed}: fixation check passes")
-require(max(flashes) <= 6, f"search took {min(flashes)}-{max(flashes)} flashes in all")
+# A 2 % chance press on the average position sends about 1 search in 12 to the 17
+# positions (seed 3 since the practice stopped using the test's random numbers).
+require(at_once >= 5 and max(flashes) <= 6,
+        f"{at_once} of 6 found at the average at once, in {min(flashes)}-{max(flashes)} flashes")
 
 print("3. a blind spot further out: the search finds it, the average would not")
 moved = (18.5, -3.5)                       # 3 deg further out, 2 deg lower

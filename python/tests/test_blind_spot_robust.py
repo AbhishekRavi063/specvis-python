@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE / "tests"))
 
 from specvis.app import store  # noqa: E402
 from specvis.procedure import maps  # noqa: E402
-from specvis.procedure.perimetry import (BLIND_SPOT_MAP, PRACTICE, SEARCH_CHECK,  # noqa: E402
+from specvis.procedure.perimetry import (BLIND_SPOT_MAP, SEARCH_CHECK,  # noqa: E402
                                          VISIBILITY, PerimetrySettings, SessionError,
                                          run_perimetry, settings_from_dict, settings_to_dict,
                                          write_outputs)
@@ -120,7 +120,7 @@ require(hemi <= 1 and all(s and (s == "mapped" or s.startswith("not mapped"))
         f"average): {[s for s, _ in results]}")
 old = []
 for seed in range(10):
-    out = run(Person(seed), seed, blind_spot_map_contrast=0.8, blind_spot_map_cpd=4.0,
+    out = run(Person(seed), seed, blind_spot_map_contrast=0.8,
               blind_spot_edge_two_of_three=False)
     old.append(out.blind_spot_map.get("status"))
 require(sum(s == "mapped" for s in old) <= mapped,
@@ -160,7 +160,7 @@ out = run(person, 5, on_trial=stop_after_map_patches)
 m = out.blind_spot_map
 found = [e for e in m.get("edges", []) if e.get("xy")]
 require(out.aborted and m.get("status") == "aborted" and found
-        and m.get("map_patches", 0) >= 14 and m.get("map_cpd") == 1.5,
+        and m.get("map_patches", 0) >= 14 and m.get("map_cpd") == 4.0,
         f"aborted: status {m.get('status')}, {len(found)} edge(s) kept, "
         f"{m.get('map_patches')} map patches, the map stimulus logged")
 with tempfile.TemporaryDirectory() as d:
@@ -193,17 +193,7 @@ out = run(person, 6)
 require(not out.aborted and out.points and any(p.zest.finished() for p in out.points),
         "SPACE (the default): the test goes on to a threshold map")
 
-print("A7. practice: 2 of 3 missed -> instructions again, practice once more")
-person = Person(7, miss_first=3)
-out = run(person, 7, show=True)
-prac = [r for r in out.trial_rows if r["kind"] == PRACTICE]
-require(len(prac) == 6 and sum("practice again" in r["note"] for r in prac) == 3
-        and out.practice.get("repeated")
-        and sum("Let's practise once more" in t for t in person.screens) == 1,
-        f"{len(prac)} practice patches, the instructions shown again once")
-out = run(Person(7, see=lambda ecc: 1.0), 7)
-require(len([r for r in out.trial_rows if r["kind"] == PRACTICE]) == 3,
-        "all seen: no repeat")
+# A7 (the practice) moved to test_practice_and_stimulus.py with the practice block.
 
 print("B1. the correction: participant store, session.json, summary.csv, presets")
 with tempfile.TemporaryDirectory() as d:
@@ -264,23 +254,21 @@ require(out.visibility.get("attempts") == 2
         and out.visibility.get("operator_choice", "").startswith("went on"),
         "R repeats the check; SPACE then goes on (recorded)")
 
-print("B3. a saved map is reused only with the same map stimulus")
+print("B3. a saved map is reused only with the same patch (the 1.5 c/deg map is not)")
 saved = dict(status="mapped", eye="L", centre_xy=[-15.5, -1.5], half_width_deg=2.75,
-             half_height_deg=3.75, patch_diameter_deg=2.0, map_cpd=4.0,
+             half_height_deg=3.75, patch_diameter_deg=2.0, map_cpd=1.5,
              map_diameter_deg=2.0, contrast=0.8, mapped_on="2026-11-30 10:00")
 out = run(Person(10), 10, saved=saved)
 require(out.blind_spot_map.get("status") != "reused"
         and out.blind_spot_map.get("saved_map_not_reused"),
         f"another stimulus: not reused ({out.blind_spot_map.get('status')})")
-same = dict(saved, map_cpd=1.5, contrast=out.blind_spot_map.get("contrast"))
+same = dict(saved, map_cpd=4.0, contrast=out.blind_spot_map.get("contrast"))
 out = run(Person(10), 10, saved=same)
 require(out.blind_spot_map.get("status") == "reused", "the same stimulus: reused")
 
 print("C. settings validation")
 for bad, what in ((dict(blind_spot_map_contrast=0.0), "map contrast 0"),
                   (dict(blind_spot_map_contrast=1.2), "map contrast above 1"),
-                  (dict(blind_spot_map_cpd=0.0), "map stripes 0"),
-                  (dict(blind_spot_map_diameter_deg=-1.0), "a negative map size"),
                   (dict(strong_check_max_ecc_deg=0.0), "strong checks at 0 deg"),
                   (dict(correction=dict(worn="sunglasses")), "an unknown correction")):
     try:
@@ -289,10 +277,10 @@ for bad, what in ((dict(blind_spot_map_contrast=0.0), "map contrast 0"),
     except SessionError as e:
         require(True, f"{what} refused: {e}")
 s = PerimetrySettings()
-require(s.blind_spot_map_contrast == 0.99 and s.blind_spot_map_cpd == 1.5
+require(s.blind_spot_map_contrast == 0.99
         and s.blind_spot_edge_two_of_three and s.strong_check_max_ecc_deg == 15.0
         and s.visibility_check and s.blind_spot_contrast == 0.80,
-        "defaults: map 0.99 at 1.5 c/deg, 2 of 3, checks within 15 deg, visibility on; "
+        "defaults: map patches at 0.99, 2 of 3, checks within 15 deg, visibility on; "
         "the catch trials' 0.80 unchanged")
 
 print()

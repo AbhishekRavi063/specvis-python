@@ -752,6 +752,8 @@ class CompareDialog(QDialog):
         self.setWindowTitle("Compare results")
         self.resize(1500, 760)
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="refrem_cmp_"))
+        #: 1 Dec: two runs with different patches must never be read side by side.
+        self.mismatch = specvis_map.stimulus_mismatch(_session_meta(a), _session_meta(b))
         tabs = QTabWidget()
         maps = QWidget()
         h = QHBoxLayout(maps)
@@ -769,7 +771,8 @@ class CompareDialog(QDialog):
         for i, k in enumerate(keys):
             ra_, rb_ = da.get(k, {}), db_.get(k, {})
             va, vb = ra_.get("threshold_db", ""), rb_.get("threshold_db", "")
-            diff = f"{float(vb) - float(va):+.2f}" if va and vb else ""
+            diff = ("not compared" if self.mismatch else
+                    f"{float(vb) - float(va):+.2f}" if va and vb else "")
             for j, val in enumerate([k[0], k[1], va, vb, diff,
                                      f"{ra_.get('category', '-')} / {rb_.get('category', '-')}"]):
                 t.setItem(i, j, QTableWidgetItem(str(val)))
@@ -777,6 +780,12 @@ class CompareDialog(QDialog):
         t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         tabs.addTab(t, "Table")
         v = QVBoxLayout(self)
+        if self.mismatch:
+            warn = _label(self.mismatch + ". The dB values are not comparable; no "
+                          "differences are computed.")
+            warn.setWordWrap(True)
+            warn.setStyleSheet("color:#A32D2D; font-size:16px; font-weight:bold;")
+            v.addWidget(warn)
         v.addWidget(tabs)
         v.addWidget(_button("Close", self.accept))
 
@@ -988,7 +997,7 @@ class ProcedureDialog(QDialog):
         self.fa = _spin(0.0, 100.0, 100 * s.max_false_alarm_rate, 1.0, 0, "%")
         self.miss = _spin(0.0, 100.0, 100 * s.max_miss_rate, 1.0, 0, "%")
         self.brk = _ispin(0, 500, s.break_every_trials, "trials")
-        self.practice = _ispin(0, 20, s.practice_trials)
+        self.practice = _ispin(0, 10, s.practice_trials)
         form.addRow(self.pilot)
         form.addRow("Stop when the estimate's SD is below", self.sd)
         form.addRow("Trials per location, at least", self.mn)
@@ -2184,12 +2193,17 @@ class SpecvisWindow(QMainWindow):
             f"Fixation           {s.fixation_colour} +, check: {s.fixation_monitoring}",
             f"Keys               {s.answer_key} / {s.pause_key} / {s.cancel_key}",
             f"Procedure          {STRATEGY_NAMES[s.strategy]}, pilot mode "
-            f"{'ON' if s.pilot_mode else 'off'}",
+            f"{'ON' if s.pilot_mode else 'off'}, practice trials {s.practice_trials}",
             f"Normal table       {self._table_text()}",
         ]
         test_name = next(k for k, v in TESTS.items() if v == self.test)
         lines.append(f"Test               {test_name}"
                      + (f" ({self.block2_text()})" if self.test != "block1" else ""))
+        b1_sf = self._block1_sf() if self.test != "block1" else None
+        b2_sf = float(b2.app_settings(self.block2)["spatial_frequency_cpd"])
+        if b1_sf is not None and abs(b1_sf - b2_sf) > 1e-9:
+            lines.append(f"NOTE               Block 2 stripes {b2_sf:g} c/° differ from Block 1's "
+                         f"{b1_sf:g} c/°: Block 1's thresholds were measured with {b1_sf:g}")
         if self.test == "block2":
             run = self.block1_run()
             lines.append(f"Block 1 run        {run.name if run else '(none found)'}"

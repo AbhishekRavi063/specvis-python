@@ -70,6 +70,11 @@ case "${1:-}" in
         shift
         exec "$PY" "$HERE/redraw_maps.py" "$@"
         ;;
+    compare-stimulus)
+        need_venv
+        shift
+        exec "$PY" "$HERE/tools/compare_stimulus.py" "$@"
+        ;;
     test)
         need_venv
         exec "$PY" "$HERE/run_tests.py"
@@ -132,7 +137,7 @@ case "${1:-}" in
         echo "Done. Try:  python/specvis.sh test"
         ;;
     *)
-        echo "usage: python/specvis.sh {app|app-simple|run|perimetry|block2|build-table|redraw-maps|test|display|calibrate|uniformity|flatfield|preflight|tracker-setup|tracker-bridge|tracker-display|setup}" >&2
+        echo "usage: python/specvis.sh {app|app-simple|run|perimetry|block2|build-table|redraw-maps|compare-stimulus|test|display|calibrate|uniformity|flatfield|preflight|tracker-setup|tracker-bridge|tracker-display|setup}" >&2
         exit 2
         ;;
 esac
