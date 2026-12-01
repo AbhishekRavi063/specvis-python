@@ -93,7 +93,8 @@ require(fake >= 3, f"... while {fake} right-side points are wrongly called seen 
 print("3. the eye tracker throws those trials away, and the map comes out right")
 out, _ = session(right_hemianopia, 21, monitor=ScriptedMonitor(peek),
                  observer=GazeObserver(right_hemianopia, random.Random(21), gaze=peek),
-                 table=table, fixation_monitoring=FIX_TRACKER, max_fixation_loss_rate=0.3)
+                 table=table, fixation_monitoring=FIX_TRACKER, max_fixation_loss_rate=0.3,
+                 visibility_check=False)     # (a check before the test shifts the seeded run)
 right = [p for p in out.points if p.x_deg > 0]
 cats = [categorise(out, p, table) for p in right]
 left_ok = sum(categorise(out, p, table) == SEEN for p in out.points if p.x_deg < 0)

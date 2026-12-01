@@ -129,6 +129,10 @@ def _title(meta: Optional[dict]) -> Tuple[str, str]:
         bits.append("pilot mode")
     if not meta.get("calibration", {}).get("calibrated", False):
         bits.append("contrast nominal (screen not calibrated)")
+    corr = meta.get("correction") or s.get("correction") or {}
+    if corr.get("worn"):
+        from .perimetry import correction_text
+        bits.append(correction_text(corr))
     return head, "   |   ".join(b for b in bits if b)
 
 
@@ -189,7 +193,7 @@ def draw_blind_spot_oval(ax, meta: Optional[dict], to_xy=lambda x, y: (x, y),
     ``label`` it is also written above the oval."""
     m = _blind_spot_record(meta)
     if not m:
-        return ""
+        return _blind_spot_edges_only(ax, meta, to_xy, zorder)
     cx, cy = float(m["centre_xy"][0]), float(m["centre_xy"][1])
     hw, hh = float(m["half_width_deg"]), float(m["half_height_deg"])
     t = np.linspace(0.0, 2.0 * math.pi, 181)
@@ -222,6 +226,32 @@ def draw_blind_spot_oval(ax, meta: Optional[dict], to_xy=lambda x, y: (x, y),
                 zorder=zorder + 3, bbox=dict(boxstyle="round,pad=0.2", facecolor="white",
                                              alpha=0.85, edgecolor="none"))
     return text
+
+
+def _blind_spot_edges_only(ax, meta: Optional[dict], to_xy, zorder: int) -> str:
+    """A map that did not finish (not mapped, or stopped): the edges it did find, as
+    dots, no oval (1 Dec: never lose the partial map)."""
+    m = ((meta or {}).get("blind_spot") or {}).get("map") or {}
+    found = [e for e in (m.get("edges") or []) if e.get("xy")]
+    if not found:
+        return ""
+    for e in found:
+        ex, ey = to_xy(float(e["xy"][0]), float(e["xy"][1]))
+        ax.plot(ex, ey, "o", ms=5, mfc="white", mec=_RED, mew=1.4, zorder=zorder + 2)
+    state = "stopped" if m.get("status") == "aborted" else "not mapped"
+    return f"blind spot {state}: {len(found)} edge(s) found"
+
+
+def framed(meta: Optional[dict]) -> bool:
+    """Glasses or a trial lens worn: a frame can cut off the far field."""
+    worn = ((meta or {}).get("correction") or (meta or {}).get("settings", {})
+            .get("correction") or {}).get("worn", "")
+    return worn in ("own glasses", "trial lens")
+
+
+#: Points further out than this may be cut off by a glasses frame.
+FRAME_NOTE_DEG = 20.0
+FRAME_NOTE = "glasses frame may limit points beyond 20°"
 
 
 def _axis_map(values: Sequence[float]):
@@ -323,13 +353,24 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
                              label="blind spot (not tested)"))
     if has_oval:
         from matplotlib.lines import Line2D
-        handles.append(Line2D([], [], color=_RED, lw=2, marker="o", ms=5, mfc=_RED,
-                              mec="white", label="mapped " + has_oval.split("\n")[0]
-                              + "  (dashed: grid spots inside left out)"))
+        if "not mapped" in has_oval or "stopped" in has_oval:
+            handles.append(Line2D([], [], lw=0, marker="o", ms=5, mfc="white", mec=_RED,
+                                  label=has_oval))
+        else:
+            handles.append(Line2D([], [], color=_RED, lw=2, marker="o", ms=5, mfc=_RED,
+                                  mec="white", label="mapped " + has_oval.split("\n")[0]
+                                  + "  (dashed: grid spots inside left out)"))
+    if framed(meta):
+        for r in rows:
+            if math.hypot(float(r["x_deg"]), float(r["y_deg"])) > FRAME_NOTE_DEG:
+                cx, cy = col[float(r["x_deg"])], row[float(r["y_deg"])]
+                ax.text(cx + 0.4, cy + 0.4, "*", ha="right", va="top", fontsize=12,
+                        color="#5F5E5A", zorder=8)
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.11),
               ncol=min(5 if not has_oval else 2, len(handles)), frameon=False, fontsize=10)
     fig.text(0.5, 0.01, "Big number = sensitivity in contrast dB (higher = better).   "
-             "Small line = the faintest contrast seen, and n = patches shown there.",
+             "Small line = the faintest contrast seen, and n = patches shown there."
+             + (f"\n* {FRAME_NOTE}" if framed(meta) else ""),
              ha="center", fontsize=9, color="#5F5E5A")
     fig.savefig(path, dpi=150, bbox_inches="tight", pad_inches=0.25, facecolor="white")
     plt.close(fig)
@@ -398,6 +439,7 @@ def draw_contour_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
         if oval is not None:                  # this person's mapped blind spot
             draw_blind_spot_oval(ax, meta)
         elif blind_spot_xy is not None:
+            _blind_spot_edges_only(ax, meta, lambda x, y: (x, y), 7)
             ax.add_patch(plt.Circle(blind_spot_xy, 1.0, facecolor="white",
                                     edgecolor="#C4482A", linewidth=2, zorder=7))
     ax.set_xlim(-xmax, xmax)
@@ -421,6 +463,9 @@ def draw_contour_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
     head, sub = _title(meta) if meta else (title, "")
     valid = bool(meta and meta.get("session_valid") and not meta.get("aborted"))
     _heading(ax, head, sub, INK if not meta else ("#0F6E56" if valid else "#A32D2D"))
+    if framed(meta):
+        ax.annotate(FRAME_NOTE, (0, 0), xycoords="axes fraction", xytext=(0, -38),
+                    textcoords="offset points", fontsize=9, color="#5F5E5A")
     fig.savefig(path, dpi=dpi, bbox_inches="tight", pad_inches=0.25, facecolor="white")
     plt.close(fig)
     return pathlib.Path(path)

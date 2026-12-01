@@ -30,33 +30,47 @@ _TEMPLATE = luminance_field(GaborParameters(2.0, 4.0, 45.0, 0.0, 2.0 / 6.0, 1.0,
                             _PPD, _PPD) - 1.0
 
 
+#: Stripe frequencies the observer reads (the test patch 4 c/deg; the blind-spot map
+#: patch, 1.5 c/deg since 1 Dec, or others a test asks for).
+CPDS = (4.0, 1.5, 1.0, 2.0)
+
+
 def seen_contrast(brightness) -> float:
     """The patch's contrast as an ideal eye reads it: the light, projected onto the
-    Gabor's own shape -- so dithering noise averages out, as it does for a real eye."""
+    Gabor's own shape -- so dithering noise averages out, as it does for a real eye.
+    The best of the known stripe frequencies (an eye sees whichever is shown)."""
     lum = DISPLAY.luminance_at(np.asarray(brightness) * 100.0)
     mean = float(lum[0, 0])
-    template = _template_for(lum.shape)
-    if mean <= 0 or template is None:
+    if mean <= 0:
         return float((lum.max() - lum.min()) / max(lum.max() + lum.min(), 1e-9))
-    return abs(float(((lum / mean - 1.0) * template).sum() / (template ** 2).sum()))
+    best = None
+    for cpd in CPDS:
+        template = _template_for(lum.shape, cpd)
+        if template is None:
+            continue
+        c = abs(float(((lum / mean - 1.0) * template).sum() / (template ** 2).sum()))
+        best = c if best is None else max(best, c)
+    if best is None:
+        return float((lum.max() - lum.min()) / max(lum.max() + lum.min(), 1e-9))
+    return best
 
 
-_TEMPLATES = {_TEMPLATE.shape: _TEMPLATE}
+_TEMPLATES = {(_TEMPLATE.shape, 4.0): _TEMPLATE}
 
 
-def _template_for(shape):
+def _template_for(shape, cpd: float = 4.0):
     """The Gabor's own shape at the patch's pixel size, for any screen geometry (the
     patch is 2 deg wide, so its size in pixels fixes the pixels per degree)."""
-    if shape not in _TEMPLATES:
+    if (shape, cpd) not in _TEMPLATES:
         found = None
         for ppd in np.arange(max(1.0, shape[1] / 2.0 - 2.0), shape[1] / 2.0 + 2.0, 0.05):
-            f = luminance_field(GaborParameters(2.0, 4.0, 45.0, 0.0, 2.0 / 6.0, 1.0, 1.0),
+            f = luminance_field(GaborParameters(2.0, cpd, 45.0, 0.0, 2.0 / 6.0, 1.0, 1.0),
                                 ppd, ppd)
             if f.shape == shape:
                 found = f - 1.0
                 break
-        _TEMPLATES[shape] = found
-    return _TEMPLATES[shape]
+        _TEMPLATES[(shape, cpd)] = found
+    return _TEMPLATES[(shape, cpd)]
 
 def healthy(x: float, y: float) -> float:
     return math.log10(0.02 + 0.004 * math.hypot(x, y))

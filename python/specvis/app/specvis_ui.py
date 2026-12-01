@@ -51,7 +51,7 @@ from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, 
                                    blind_spot_position, default_calibration,
                                    contrast_range_db, field_half_degrees, fit_problem,
                                    grid_points,
-                                   settings_from_dict, settings_to_dict)
+                                   settings_from_dict, settings_to_dict, correction_text)
 from ..procedure.fixation import FIX_BLIND_SPOT, FIX_MOUSE, FIX_NONE, FIX_TRACKER
 from ..procedure import block2 as b2
 from ..procedure.session import SessionError
@@ -334,10 +334,37 @@ class PatientDialog(QDialog):
         self.f_eye = QComboBox()
         self.f_eye.addItems(["Right eye  (cover the LEFT)", "Left eye  (cover the RIGHT)"])
         self.f_eye.setCurrentIndex(0 if eye == "R" else 1)
+        self.f_corr = QComboBox()
+        self.f_corr.addItems(["(not recorded)", "none", "own glasses", "contact lenses",
+                              "trial lens"])
+        self.f_corr.setCurrentText(p.correction or "(not recorded)")
+        self.f_lens = QLineEdit(p.lens_power)
+        self.f_lens.setPlaceholderText("D, e.g. -6.00")
+        self.rx = {}
+        rx_rows = []
+        for side, label in (("r", "Right eye Rx"), ("l", "Left eye Rx")):
+            boxes = []
+            for k, hint in (("sphere", "sph D"), ("cyl", "cyl D"), ("axis", "axis °")):
+                e = QLineEdit(getattr(p, f"{k}_{side}"))
+                e.setPlaceholderText(hint)
+                self.rx[f"{k}_{side}"] = e
+                boxes.append(e)
+            rx_rows.append((label, _pair(*boxes)))
+        self.hint = _label("", "note")
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet("color:#A32D2D;")
         form.addRow("ID *", self.f_id)
         form.addRow("Name", self.f_name)
         form.addRow("Age", self.f_age)
         form.addRow("Tested eye", self.f_eye)
+        form.addRow("Correction worn", self.f_corr)
+        self.extra_rows = [("Lens power used", self.f_lens)] + rx_rows
+        for label, w in self.extra_rows:
+            form.addRow(label, w)
+        form.addRow(self.hint)
+        self.form = form
+        self.f_corr.currentIndexChanged.connect(self._corr_changed)
+        self.f_age.textChanged.connect(self._corr_changed)
         form.addRow(_label("For the study, the ID is enough (e.g. PILOT02, HC01, PT01).",
                            "note"))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
@@ -345,6 +372,22 @@ class PatientDialog(QDialog):
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+        self._corr_changed()
+
+    def _correction(self) -> str:
+        c = self.f_corr.currentText()
+        return "" if c.startswith("(") else c
+
+    def _corr_changed(self, *_) -> None:
+        """Lens and prescription rows only when a correction is worn; the age-40 hint."""
+        worn = self._correction() not in ("", "none")
+        for label, w in self.extra_rows:
+            self.form.setRowVisible(w, worn)
+        probe = store.Participant("x", age=self.f_age.text().strip(),
+                                  correction=self._correction())
+        self.hint.setText(probe.presbyopia_hint())
+        self.hint.setVisible(bool(self.hint.text()))
+        self.adjustSize()
 
     def _accept(self) -> None:
         if not store.valid_id(self.f_id.text().strip()):
@@ -366,7 +409,9 @@ class PatientDialog(QDialog):
         keep.pop("registered")
         if name != self.original.name:              # one field now: the whole name
             keep.update(first_name=name, last_name="")
-        keep.update(id=self.f_id.text().strip(), age=self.f_age.text().strip())
+        keep.update(id=self.f_id.text().strip(), age=self.f_age.text().strip(),
+                    correction=self._correction(), lens_power=self.f_lens.text().strip(),
+                    **{k: e.text().strip() for k, e in self.rx.items()})
         return store.Participant(**keep)
 
 
@@ -2118,6 +2163,9 @@ class SpecvisWindow(QMainWindow):
             f"Patient            {p.id if p else '(none)'}{('  ' + p.name) if p and p.name else ''}"
             f"{('  [' + p.group + ']') if p and p.group else ''}",
             f"Tested eye         {s.eye}   -> cover the {'LEFT' if s.eye == 'R' else 'RIGHT'} eye",
+            f"Correction         "
+            + (correction_text(p.correction_for(s.eye)) or "(not recorded)" if p else "-")
+            + (f"   NOTE: {p.presbyopia_hint()}" if p and p.presbyopia_hint() else ""),
             f"Settings           {self.settings_name}",
             f"Screen             {w}x{h} px, {s.screen_width_mm:.0f} mm wide",
             f"Patient distance   {s.viewing_distance_mm:.0f} mm",
@@ -2256,6 +2304,7 @@ class SpecvisWindow(QMainWindow):
     def job(self) -> dict:
         d = settings_to_dict(self.settings)
         d["participant_id"] = self.patient.id if self.patient else "unknown"
+        d["correction"] = self.patient.correction_for(self.settings.eye) if self.patient else {}
         scale = self.current_scale()
         return {"settings": d, "screen": self.f_screen.currentIndex(),
                 "fullscreen": self.f_fullscreen.isChecked(),

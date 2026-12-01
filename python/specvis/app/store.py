@@ -53,6 +53,17 @@ class Participant:
     acuity_left: str = ""
     acuity_right: str = ""
     notes: str = ""                 # Specvis: additional information
+    #: The correction worn for the test (1 Dec): none / own glasses / contact lenses /
+    #: trial lens, the lens power used, and each eye's prescription (sphere, cylinder,
+    #: axis). All optional; recorded in every session, changes no score.
+    correction: str = ""
+    lens_power: str = ""
+    sphere_r: str = ""
+    cyl_r: str = ""
+    axis_r: str = ""
+    sphere_l: str = ""
+    cyl_l: str = ""
+    axis_l: str = ""
     # Specvis's other patient fields. Optional: the study uses IDs, not names.
     first_name: str = ""
     last_name: str = ""
@@ -72,6 +83,28 @@ class Participant:
     @property
     def name(self) -> str:
         return " ".join(x for x in (self.first_name, self.last_name) if x)
+
+    def correction_for(self, eye: str) -> Dict[str, str]:
+        """What a session records (settings.correction) for the tested eye."""
+        if not self.correction:
+            return {}
+        side = "r" if eye == "R" else "l"
+        d = dict(worn=self.correction, lens_power_d=self.lens_power,
+                 sphere_d=getattr(self, f"sphere_{side}"),
+                 cylinder_d=getattr(self, f"cyl_{side}"),
+                 axis_deg=getattr(self, f"axis_{side}"))
+        return {k: v for k, v in d.items() if v not in ("", None)}
+
+    def presbyopia_hint(self) -> str:
+        """Age 40 or more with own glasses: distance glasses may be too weak up close."""
+        try:
+            old = int(self.age) >= 40
+        except ValueError:
+            old = False
+        if old and self.correction == "own glasses":
+            return ("Distance glasses may be too weak for 60 cm: consider a +1.5 D add or "
+                    "a trial lens.")
+        return ""
 
 
 class ParticipantStore:
@@ -227,7 +260,9 @@ def save_settings_file(path: pathlib.Path, name: str, description: str,
     when they are not the plain "Block 1 only", so old files stay as they were."""
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    keep = {k: v for k, v in settings.items() if k not in ("participant_id", "eye")}
+    # The person's own (ID, eye, glasses) never goes into a shared preset.
+    keep = {k: v for k, v in settings.items()
+            if k not in ("participant_id", "eye", "correction")}
     d = dict(name=name, description=description, settings=keep)
     if test != "block1" or block2:
         d.update(test=test, block2=block2 or {})

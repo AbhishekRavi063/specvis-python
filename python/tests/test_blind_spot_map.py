@@ -156,9 +156,11 @@ require(all(r["x_deg"] == -out.blind_spot_map["centre_xy"][0] for r in rows
             if r["location"] == "control"), "control at the mirror point")
 require({r["target_interval"] for r in rows} == {1, 2}, "the patch is in either flash")
 require(out.probe_status.startswith("done WITHOUT"), "without a tracker: said so")
-# Bright patches leak light -- only above the map's 0.8, or the map itself would see it.
+# Bright patches leak light -- only above the map's contrast (0.8 here; 0.99 by default
+# since 1 Dec), or the map itself would see it.
 scatter = (lambda c: 0.9 if c > 0.9 else 0.0)
-out, _ = mapped_run(15, (16.0, -2.0), extra=probe, scatter=scatter)
+out, _ = mapped_run(15, (16.0, -2.0), extra=dict(probe, blind_spot_map_contrast=0.8),
+                    scatter=scatter)
 top = [r for r in probe_summary(out.probe_rows) if r["location"] == "blind_spot"]
 require(top[0]["db_below_max"] == 0 and top[0]["p_above_chance"] < 0.01
         and top[-1]["p_above_chance"] > 0.01,
@@ -216,6 +218,13 @@ from sim_observer import healthy as _healthy  # noqa: E402
 OLD = dict(blind_spot_map_directions=8, blind_spot_map_start_deg=1.0,
            blind_spot_map_coarse_step_deg=0.5, blind_spot_map_max_deg=7.0,
            blind_spot_remap_deg=0.5)
+
+
+#: Before 1 Dec: the test patch at 0.8 for the map, "twice running", checks anywhere,
+#: no visibility check -- to replay the old map patch for patch.
+OLD_STIMULUS = dict(blind_spot_map_contrast=0.8, blind_spot_map_cpd=4.0,
+                    blind_spot_edge_two_of_three=False, strong_check_max_ecc_deg=99.0,
+                    visibility_check=False)
 
 
 def map_patches(out) -> int:
@@ -280,7 +289,8 @@ require(not any(r["kind"] == BLIND_SPOT_MAP and abs(r["y_deg"] - (-1.5 + 6.5)) <
                 for r in o.trial_rows), "nothing shown beyond 6 deg")
 
 
-# (e) two directions blind: the hemianopia stop
+# (e) 1 Dec: up and right blind is NOT a blind area (the sides still have edges to
+# find): the diagonals are added and no hemianopia message. Left AND right blind is.
 def blind_two(x, y):
     up = abs(x - 15.5) < 0.6 and -1.5 < y < 8.0
     right = abs(y + 1.5) < 0.6 and 15.5 < x < 25.0
@@ -291,15 +301,28 @@ o, _ = run(blind_two, 28, settings_overrides=dict(blind_spot_map=True,
                                                  fixation_monitoring="none"),
            blind_spot=(15.5, -1.5), blind_spot_half=TRUE_HALF, blind_spot_oval=True)
 m = o.blind_spot_map
+require("hemianopia" not in m.get("reason", "")
+        and len([e for e in m["edges"] if e["direction_deg"] % 90]) == 4,
+        f"(e) up and right blind: diagonals tried, no hemianopia stop ({m['status']})")
+
+
+def blind_sides(x, y):
+    return None if abs(y + 1.5) < 0.6 and 9.0 < x < 25.0 else _healthy(x, y)
+
+
+o, _ = run(blind_sides, 28, settings_overrides=dict(blind_spot_map=True,
+                                                   fixation_monitoring="none"),
+           blind_spot=(15.5, -1.5), blind_spot_half=TRUE_HALF, blind_spot_oval=True)
+m = o.blind_spot_map
 require(m["status"].startswith("not mapped") and "hemianopia" in m.get("reason", ""),
-        f"(e) {m['status']}: {m.get('reason')}")
+        f"(e) left and right blind: the hemianopia stop ({m.get('reason')})")
 
 # (f) 8 directions with the old start, step and largest step: the old map, patch for
 # patch. The numbers are what the code before 26 Nov gave for these simulated people.
 for seed, centre, patches, got_centre in ((1, (15.5, -1.5), 72, [15.5, -1.5]),
                                           (2, (18.0, -3.0), 95, [17.966, -2.948]),
                                           (3, (13.5, 0.0), 107, [13.359, 0.108])):
-    o, _ = mapped_run(seed, centre, extra=OLD)
+    o, _ = mapped_run(seed, centre, extra=dict(OLD, **OLD_STIMULUS))
     m = o.blind_spot_map
     require(map_flashes(o) == patches and m.get("centre_xy") == got_centre
             and len([e for e in m["edges"] if e["direction_deg"] % 90]) >= 4,

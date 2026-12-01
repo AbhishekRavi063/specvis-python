@@ -148,12 +148,21 @@ STAIRCASE_TRIAL = "staircase"             # a Full Threshold (4-2) trial
 BLANK, HIGH, BLIND_SPOT, PRACTICE = "blank_catch", "high_catch", "blind_spot", "practice"
 BLIND_SPOT_SEARCH, SEARCH_CHECK = "blind_spot_search", "blind_spot_search_check"
 BLIND_SPOT_MAP, BLIND_SPOT_VERIFY = "blind_spot_map", "blind_spot_verify"
+VISIBILITY = "visibility_check"
+#: The visibility check (1 Dec): strong test patches near the centre, before the map.
+VISIBILITY_PLACES = ((2.12, 2.12), (-2.12, 2.12), (-2.12, -2.12), (2.12, -2.12),
+                     (9.0, 0.0), (-9.0, 0.0))
+#: The correction worn for the test (Step 1). Glasses and trial lenses have a frame.
+CORRECTIONS = ("none", "own glasses", "contact lenses", "trial lens")
+FRAMED = ("own glasses", "trial lens")
 FIXATION_BREAK = "FIXATION_BREAK"
 #: The mapped blind spot must be at least this big and at most this big (half widths,
 #: deg) to be believed. Our suggestion: the textbook blind spot is ~5.5 x 7.5 deg, and
 #: the oval of a 2-deg patch's centre is smaller by about the patch radius.
 BLIND_SPOT_MIN_HALF, BLIND_SPOT_MAX_HALF = 0.75, 6.0
-BLIND_SPOT_MIN_EDGES = 6                  # of the 8 directions, for an oval
+#: Of the 8 directions, for an oval (1 Dec: 5, was 6 -- with up and down too faint, the
+#: two sides and the diagonals still fit an upright oval, which needs 4).
+BLIND_SPOT_MIN_EDGES = 5
 
 # Strategies
 SITA_FAST, ZEST_FULL, FULL_THRESHOLD = "sita_fast", "zest", "full_threshold"
@@ -256,6 +265,32 @@ class PerimetrySettings:
     #: search found (the search's point can sit near an edge).
     blind_spot_remap_deg: float = 1.0
     blind_spot_verify_repeats: int = 3        # the centre must be missed this many times
+    #: 1 Dec (lab, 30 Nov: 4 healthy eyes never saw the map patch above and below the
+    #: blind spot, ~16-17 deg out): the MAP STIMULUS, used by the search, the map, the
+    #: centre check and the probe (not by the test, nor by the blind-spot catch trials).
+    #: Contrast: the strongest the screen gives (clipped to it). Stripes: 1.5 c/deg (our
+    #: suggestion) -- peripheral and blurred eyes lose far less contrast at 1.5 than at
+    #: 4 c/deg, and the blind spot is blind to every frequency. Size 0 = the test
+    #: patch's; a different size is corrected for (the oval is where the MAP patch's
+    #: centre is missed, so it is grown by map radius - test radius).
+    blind_spot_map_contrast: float = 0.99
+    blind_spot_map_cpd: float = 1.5
+    blind_spot_map_diameter_deg: float = 0.0
+    #: An edge needs the patch seen 2 of 3 times at the same spot (was: twice running,
+    #: which a near-threshold patch rarely manages before 6 deg). False = twice running.
+    blind_spot_edge_two_of_three: bool = True
+    #: The search's strong checks and the map's keep-pressing patches only at test points
+    #: this close to the + (healthy eyes saw 0 of 7 strong patches at 21-24 deg).
+    strong_check_max_ecc_deg: float = 15.0
+    #: Before the map: strong test patches at 3 deg (4 quadrants) and 9 deg (left and
+    #: right). More than one missed, on both sides, stops with an operator screen
+    #: (glasses / lens power, the patch on the other eye, the chin rest). Misses on one
+    #: side only are recorded (hemianopia) and the test goes on.
+    visibility_check: bool = True
+    #: The correction worn for this test (Step 1, the participant's record): worn (one
+    #: of CORRECTIONS), lens_power_d, and the tested eye's sphere_d, cylinder_d,
+    #: axis_deg. Recorded only; it changes no score. Never saved in presets.
+    correction: Dict[str, str] = field(default_factory=dict)
     #: The blind-spot probe block (23 Nov, our design, before the test): two flashes marked
     #: 1 and 2, the patch in one of them, at the mapped blind spot's centre (and a few at
     #: the mirror point on the other side, as a check the task works). The person says
@@ -445,6 +480,17 @@ class PerimetrySettings:
             raise SessionError("the blind-spot map needs a start above 0, positive steps "
                                "(the coarse step at least the step), a largest step beyond "
                                "the first, 4 or 8 directions and at least 1 check")
+        if not 0 < self.blind_spot_map_contrast <= 1:
+            raise SessionError("the map patch's contrast must be above 0 and at most 1")
+        if self.blind_spot_map_cpd <= 0 or self.blind_spot_map_diameter_deg < 0:
+            raise SessionError("the map patch needs stripes above 0 c/deg and a size of 0 "
+                               "(= the test patch's) or more")
+        if self.strong_check_max_ecc_deg <= 0:
+            raise SessionError("the strong checks' largest distance from the + must be "
+                               "above 0")
+        worn = (self.correction or {}).get("worn", "")
+        if worn and worn not in CORRECTIONS:
+            raise SessionError(f"the correction worn must be one of {list(CORRECTIONS)}")
         if self.blind_spot_probe:
             if not self.blind_spot_map:
                 raise SessionError("the blind-spot probe block needs the blind-spot map")
@@ -736,6 +782,9 @@ class PerimetryOutcome:
     #: The flat-field (screen evenness) correction used: map, strength, dither seed,
     #: luminance scale; {"name": "none"} when off.
     flat_field: Dict[str, object] = field(default_factory=dict)
+    #: The visibility check before the map (1 Dec), and whether the practice repeated.
+    visibility: Dict[str, object] = field(default_factory=dict)
+    practice: Dict[str, object] = field(default_factory=dict)
 
     @property
     def early_press_rate(self) -> float:
@@ -1002,11 +1051,28 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                                  else "middle of the measurable range")
     noise = np.random.default_rng(rng.randrange(2 ** 32))
 
-    def texture(x: float, y: float, contrast: float) -> Texture:
-        image = render_brightness(base.with_contrast(contrast), calibration, ppd_x, ppd_y)
+    def texture(x: float, y: float, contrast: float, stim: Optional[GaborParameters] = None
+                ) -> Texture:
+        image = render_brightness((stim or base).with_contrast(contrast), calibration,
+                                  ppd_x, ppd_y)
         if settings.dithering:
             image = dither_8bit(image, noise)
         return Texture(image, to_px(x, y))
+
+    # The map stimulus (1 Dec): search, map, centre check, probe.
+    map_diameter = settings.blind_spot_map_diameter_deg or settings.diameter_degrees
+    map_base = GaborParameters(map_diameter, settings.blind_spot_map_cpd,
+                               settings.orientation_degrees, 0.0, map_diameter / 6.0,
+                               mean_luminance, 1.0)
+    map_contrast = min(settings.blind_spot_map_contrast, float(db_range["strongest_contrast"]))
+    #: The oval is where the map patch's centre is missed; a grid patch of another size
+    #: is missed over an area larger by (map radius - test radius).
+    radius_correction = (map_diameter - settings.diameter_degrees) / 2.0
+    map_stimulus = dict(map_cpd=settings.blind_spot_map_cpd, map_diameter_deg=map_diameter,
+                        contrast=round(map_contrast, 4))
+
+    def map_texture(x: float, y: float, contrast: Optional[float] = None) -> Texture:
+        return texture(x, y, map_contrast if contrast is None else contrast, map_base)
 
     # -- fixation monitor ---------------------------------------------------------------
     def to_deg(px: float, py: float) -> Tuple[float, float]:
@@ -1336,6 +1402,17 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     marks.append(Mark(to_px(*r[f"{s}_xy_deg"]), dot, "", colour))
         avg = "   ".join(f"{s} eye {means[s]:.2f} deg" for s in ("right", "left")
                          if s in means and s in expected) or "no data"
+        used = total = 0
+        for r in rows:
+            for s_ in expected:
+                u = r.get(f"{s_}_samples_used")
+                if u:
+                    a, b = (int(v) for v in str(u).split("/"))
+                    used, total = used + a, total + b
+        valid_pct = round(100.0 * used / total) if total else None
+        gaze_check["calibration"]["valid_samples_pct"] = valid_pct
+        if valid_pct is not None:
+            avg += f"   valid samples {valid_pct} %"
         return backend.show_screen(
             "Calibration result (" + ("tested eye only" if one_eye else "both eyes") + "): "
             "where the gaze landed at each target.   green = right eye, red = left eye\n"
@@ -1346,6 +1423,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             "the real accuracy.\n\n"
             f"{seen_key.upper()} = go on   R = calibrate again   {abort_key.upper()} = stop",
             marks=marks, keys=[seen_key, "r", abort_key])
+
+    framed = (settings.correction or {}).get("worn") in FRAMED
 
     def calibrate_and_validate() -> None:
         other = "LEFT" if settings.eye == "R" else "RIGHT"
@@ -1358,7 +1437,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     "Eye tracker calibration.\n\nKeep BOTH eyes open, chin on the chin rest.\n"
                     "A target will appear in 5 places. Look at its centre each time "
                     "until it moves.\n\n"
-                    f"Press {seen_key.upper()} to start   ({abort_key.upper()} stops).",
+                    + ("Glasses: tilt the frame slightly forward if the tracker loses the "
+                       "eye.\n\n" if framed else "")
+                    + f"Press {seen_key.upper()} to start   ({abort_key.upper()} stops).",
                     keys=[seen_key, abort_key])
                 if key == abort_key:
                     raise Aborted
@@ -1404,7 +1485,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     f"Eye tracker accuracy: {verdict}\n"
                     f"accuracy {acc} deg (centre {val['centre_accuracy_deg']} deg)   "
                     f"precision {val['precision_rms_deg']} deg   "
-                    f"data loss {val['data_loss_pct']:.0f} %\n"
+                    f"data loss {val['data_loss_pct']:.0f} % (valid samples "
+                    f"{100 - val['data_loss_pct']:.0f} %)"
+                    + ("   glasses worn" if framed else "") + "\n"
                     f"limits: centre {settings.tracker_max_centre_error_deg:g}, average "
                     f"{settings.tracker_max_mean_error_deg:g} deg, loss "
                     f"{settings.tracker_max_data_loss_pct:g} %\n\n"
@@ -1761,9 +1844,10 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         return (seen if fixated else None), (presses[0] if presses else float("nan"))
 
     def log(kind: str, point: Optional[PerimetryPoint], x: Optional[float],
-            y: Optional[float], contrast: float, seen: bool, rt: float, note: str = "") -> None:
+            y: Optional[float], contrast: float, seen: bool, rt: float, note: str = "",
+            stim: Optional[GaborParameters] = None) -> None:
         measure = nominal_contrast if settings.dithering else measure_contrast
-        rendered = (measure(base.with_contrast(contrast), calibration, ppd_x, ppd_y)
+        rendered = (measure((stim or base).with_contrast(contrast), calibration, ppd_x, ppd_y)
                     if contrast > 0 else 0.0)
         row = dict(trial=len(rows) + 1, ms_from_start=int((time.perf_counter() - t0) * 1000),
                    kind=kind, point=point.index if point else "",
@@ -1860,6 +1944,15 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
 
     search: Dict[str, object] = {}
 
+    def check_pool(side: int) -> List[PerimetryPoint]:
+        """Test points for strong checks on one side (+1 temporal = the blind spot's,
+        -1 nasal): only within strong_check_max_ecc_deg of the +, where a healthy eye
+        sees a strong patch (1 Dec). None that close: the 2 nearest on that side."""
+        pool = [p for p in points if p.x_deg * settings.temporal_sign * side > 0]
+        near = [p for p in pool if math.hypot(p.x_deg, p.y_deg)
+                <= settings.strong_check_max_ecc_deg + 1e-9]
+        return near or sorted(pool, key=lambda p: math.hypot(p.x_deg, p.y_deg))[:2]
+
     def search_blind_spot() -> None:
         """Find this person's blind spot, as the Humphrey does before its test.
 
@@ -1874,8 +1967,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         Not found: search again or use the average position (the operator chooses).
         """
         nonlocal blind_spot_xy
-        temporal = [p for p in points if p.x_deg * settings.temporal_sign > 0]
-        nasal = [p for p in points if p.x_deg * settings.temporal_sign < 0]
+        temporal = check_pool(+1)
+        nasal = check_pool(-1)
         candidates = blind_spot_candidates(settings)
         attempts = 0
         while True:
@@ -1890,19 +1983,19 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 if not pool:
                     return
                 q = rng.choice(pool)
-                seen, rt = present(texture(q.x_deg, q.y_deg, settings.high_contrast))
+                seen, rt = present(map_texture(q.x_deg, q.y_deg))
                 shown[which] += 1
                 seen_n[which] += int(bool(seen))
-                log(SEARCH_CHECK, None, q.x_deg, q.y_deg, settings.high_contrast,
-                    bool(seen), rt, f"{which} side")
+                log(SEARCH_CHECK, None, q.x_deg, q.y_deg, map_contrast,
+                    bool(seen), rt, f"{which} side", stim=map_base)
 
             def missed_every_time(x: float, y: float) -> bool:
                 nonlocal flashes, side
                 for _ in range(settings.blind_spot_search_repeats):
-                    seen, rt = present(texture(x, y, settings.blind_spot_contrast))
+                    seen, rt = present(map_texture(x, y))
                     flashes += 1
-                    log(BLIND_SPOT_SEARCH, None, x, y, settings.blind_spot_contrast,
-                        bool(seen), rt, f"attempt {attempts}")
+                    log(BLIND_SPOT_SEARCH, None, x, y, map_contrast,
+                        bool(seen), rt, f"attempt {attempts}", stim=map_base)
                     if flashes % 2 == 1:          # a strong patch after every other one
                         check(side)
                         side = "nasal" if side == "temporal" else "temporal"
@@ -1936,13 +2029,16 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             if attempts >= settings.blind_spot_search_attempts:
                 key = seen_key
             else:
-                key = backend.show_screen(
-                    "Blind spot NOT found: every position tried was seen.\n\n"
-                    "Check that the other eye is FULLY covered, the chin rest, and that "
-                    "the participant keeps looking at the  +.\n\n"
-                    f"R = search again     {seen_key.upper()} = go on with the average "
-                    f"position   ({abort_key.upper()} stops)",
-                    keys=[seen_key, "r", abort_key])
+                while True:
+                    key = backend.show_screen(
+                        "Blind spot NOT found: every position tried was seen.\n\n"
+                        "Check that the other eye is FULLY covered, the chin rest, and "
+                        "that the participant keeps looking at the  +.\n\n"
+                        f"R = search again     {seen_key.upper()} = go on with the average "
+                        f"position   ({abort_key.upper()} stops)",
+                        keys=[seen_key, "r", abort_key])
+                    if key != abort_key or confirm_stop():
+                        break
             if key == abort_key:
                 raise Aborted
             if key != "r":
@@ -1967,27 +2063,44 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
     edge_room = settings.diameter_degrees / 2.0         # the whole patch stays on the screen
 
     def flash(kind: str, x: float, y: float, note: str) -> Optional[bool]:
-        """One strong patch; an eye movement repeats it (up to 3 times, then unknown)."""
+        """One map-stimulus patch; an eye movement repeats it (up to 3 times, then
+        unknown)."""
         for _ in range(3):
-            seen, rt = present(texture(x, y, settings.blind_spot_contrast))
-            log(kind, None, x, y, settings.blind_spot_contrast, bool(seen), rt,
-                note + (" " + FIXATION_BREAK if seen is None else ""))
+            seen, rt = present(map_texture(x, y))
+            log(kind, None, x, y, map_contrast, bool(seen), rt,
+                note + (" " + FIXATION_BREAK if seen is None else ""), stim=map_base)
             if seen is not None:
                 return seen
         return None
 
     def keep_pressing() -> None:
-        """A strong patch where the person can see (the other side), now and then, so a
-        map made mostly of misses still keeps them answering."""
-        pool = [p for p in points if p.x_deg * settings.temporal_sign < 0] or points
+        """A strong patch where the person can see (the other side, near the +), now and
+        then, so a map made mostly of misses still keeps them answering."""
+        pool = check_pool(-1) or points
         q = rng.choice(pool)
-        seen, rt = present(texture(q.x_deg, q.y_deg, settings.high_contrast))
-        log(SEARCH_CHECK, None, q.x_deg, q.y_deg, settings.high_contrast, bool(seen), rt,
-            "map: strong patch on the other side")
+        seen, rt = present(map_texture(q.x_deg, q.y_deg))
+        log(SEARCH_CHECK, None, q.x_deg, q.y_deg, map_contrast, bool(seen), rt,
+            "map: strong patch on the other side", stim=map_base)
+
+    def confirm_stop() -> bool:
+        """Escape is often pressed by mistake: ask before stopping the whole test."""
+        return backend.show_screen("Stop the whole test?\n\nY = yes, stop      "
+                                   "N = no, go back", keys=["n", "y"]) == "y"
+
+    map_progress: Dict[str, list] = dict(rounds=[])     # every round's edges, as they come
 
     def map_edges(cx: float, cy: float, guess: Optional[Oval] = None) -> List[dict]:
         """From a point inside the blind spot, step outward until the patch is seen
-        twice running; the edge is half way back to the last miss.
+        2 of 3 times at one spot (1 Dec; blind_spot_edge_two_of_three off: twice
+        running); the edge is half way back to the last miss.
+
+        When to give up early (1 Dec): only when BOTH horizontal directions (0 and 180
+        deg) are missed all the way out -- the blind spot is wider than tall, so a
+        healthy eye always gives its left and right edges; a blind half of the field
+        does not. Up or down failing with left and right found is a faint patch, not a
+        blind area: the diagonals are added (as for any failed direction) and the oval
+        is fitted from what was found. (The search's blind_spot_side_not_seen rule,
+        from its strong checks near the +, can also stop the map before it starts.)
 
         26 Nov: each direction starts at blind_spot_map_start_deg and steps out by the
         coarse step; once seen twice, patches half way back (seen once is enough there)
@@ -1995,7 +2108,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         inward by the step to the first miss. Right, up, left and down first; the
         diagonals only if one of those finds no edge (blind_spot_map_directions 8: all 8
         always). With a first oval (``guess``) each direction starts 1 deg inside its
-        expected edge. Missed all the way out in 2 directions: stop (a blind area)."""
+        expected edge."""
         flashes = [0]
         step = settings.blind_spot_map_step_deg
         coarse = settings.blind_spot_map_coarse_step_deg
@@ -2052,7 +2165,13 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 seen = show(angle, ux, uy, r)
                 if seen == "off":
                     return None                           # off the screen: no edge here
-                if seen and show(angle, ux, uy, r, ", again", count=False) is True:
+                confirmed = False
+                if seen is True:
+                    again = show(angle, ux, uy, r, ", again", count=False)
+                    confirmed = again is True
+                    if again is False and settings.blind_spot_edge_two_of_three:
+                        confirmed = show(angle, ux, uy, r, ", third", count=False) is True
+                if confirmed:
                     if r != start:
                         return refine(angle, ux, uy, last_missed, r)
                     if coarse > step + 1e-9:
@@ -2067,7 +2186,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 if r >= top - 1e-9:
                     break
                 r = round(min(r + coarse, top), 6)
-            blind_out[0] += 1
+            failed.add(angle)                             # missed all the way out
             return None
 
         def one(angle: int) -> dict:
@@ -2077,11 +2196,17 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 expected = 1.0 / math.hypot(ux / guess[2], uy / guess[3])
                 start = max(start, round((expected - 1.0) / step) * step)
             edge = walk(angle, start, max(0.0, start - coarse))
-            return dict(direction_deg=angle, edge_deg=edge,
-                        xy=None if edge is None else [round(cx + ux * edge, 3),
-                                                      round(cy + uy * edge, 3)])
+            out = dict(direction_deg=angle, edge_deg=edge,
+                       xy=None if edge is None else [round(cx + ux * edge, 3),
+                                                     round(cy + uy * edge, 3)])
+            if edge is None:
+                out["failed"] = ("missed all the way out" if angle in failed
+                                 else "off the screen")
+            return out
 
-        edges, blind_out = [], [0]
+        edges: List[dict] = []
+        failed: set = set()
+        map_progress["rounds"].append(edges)
         if settings.blind_spot_map_directions == 8:
             order = list(range(0, 360, 45))
         else:
@@ -2090,9 +2215,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         while k < len(order):
             angle = order[k]
             k += 1
-            if blind_out[0] >= 2:
-                # Missed all the way out in 2 directions: not a blind spot but a blind
-                # area (hemianopia on this side?). Stop: more would be minutes of misses.
+            if {0, 180} <= failed:
+                # Both sides missed all the way out: not a blind spot but a blind area
+                # (hemianopia on this side?). Stop: more would be minutes of misses.
                 edges.append(dict(direction_deg=angle, edge_deg=None, xy=None,
                                   note="not tried: the area around looked blind"))
                 continue
@@ -2135,9 +2260,12 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         def edges_and_oval(cx, cy, guess=None):
             edges = map_edges(cx, cy, guess)
             got = [tuple(e["xy"]) for e in edges if e["xy"] is not None]
-            if any(e.get("note") for e in edges):
-                return edges, None, ("missed all the way out in 2 directions: the area "
-                                     "around the blind spot looks blind (hemianopia?)")
+            sides = {e["direction_deg"] for e in edges
+                     if e.get("failed") == "missed all the way out"}
+            if {0, 180} <= sides:
+                return edges, None, ("missed all the way out to the left and to the right: "
+                                     "the area around the blind spot looks blind "
+                                     "(hemianopia?)")
             need = 4 if len(edges) == 4 else BLIND_SPOT_MIN_EDGES
             if len(got) < need:
                 return edges, None, (f"edges found in only {len(got)} of the {len(edges)} "
@@ -2161,6 +2289,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             return None, "the oval's centre is far from the point found", edges
         if not centre_missed(oval[0], oval[1]):
             return None, "the oval's centre was seen", edges
+        if radius_correction:
+            oval = (oval[0], oval[1], max(0.1, oval[2] + radius_correction),
+                    max(0.1, oval[3] + radius_correction))
         return oval, "", edges
 
     def locate_blind_spot() -> None:
@@ -2168,9 +2299,13 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         map. Without one (not found, or a blind half of the field around it) the
         average box and position stay, and the map says why."""
         saved = saved_blind_spot or {}
+        same_stimulus = all(
+            abs(float(saved.get(k, -1)) - float(v)) < 1e-6
+            for k, v in dict(map_stimulus, patch_diameter_deg=settings.diameter_degrees).items())
+        if not same_stimulus and saved.get("status") in ("mapped", "reused"):
+            blind_spot_map["saved_map_not_reused"] = "made with another map stimulus"
         if (saved.get("status") in ("mapped", "reused") and saved.get("eye") == settings.eye
-                and abs(float(saved.get("patch_diameter_deg", -1)) - settings.diameter_degrees)
-                < 1e-6):
+                and same_stimulus):
             cx, cy = saved["centre_xy"]
             if centre_missed(cx, cy):
                 oval = (float(cx), float(cy), float(saved["half_width_deg"]),
@@ -2182,33 +2317,59 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 return
             blind_spot_map["saved_map_failed_check"] = saved.get("mapped_on", "?")
         attempts, why, edges, oval = 0, "", [], None
+
+        def record() -> None:
+            blind_spot_map.update(
+                participant_id=settings.participant_id, eye=settings.eye, attempts=attempts,
+                edges=edges, patch_diameter_deg=settings.diameter_degrees, **map_stimulus,
+                radius_correction_deg=round(radius_correction, 3),
+                viewing_distance_mm=settings.viewing_distance_mm,
+                step_deg=settings.blind_spot_map_step_deg,
+                start_deg=settings.blind_spot_map_start_deg,
+                coarse_step_deg=settings.blind_spot_map_coarse_step_deg,
+                max_deg=settings.blind_spot_map_max_deg,
+                directions=settings.blind_spot_map_directions,
+                edge_rule=("seen 2 of 3" if settings.blind_spot_edge_two_of_three
+                           else "seen twice running"),
+                remap_deg=settings.blind_spot_remap_deg,
+                map_patches=sum(r["kind"] == BLIND_SPOT_MAP for r in rows))
+
         while True:
             attempts += 1
-            oval, why, edges = map_blind_spot()
+            try:
+                oval, why, edges = map_blind_spot()
+            except Aborted:
+                # Never lose what was done: the edges so far go into session.json.
+                edges = [e for r in map_progress["rounds"] for e in r]
+                record()
+                blind_spot_map.update(status="aborted",
+                                      reason="stopped (escape) during the blind-spot map",
+                                      search=dict(search))
+                raise
             if oval is not None or attempts >= 2:
                 break
-            key = backend.show_screen(
-                f"The blind spot could not be mapped: {why}.\n\n"
-                "Check the other eye is FULLY covered, the chin rest, and that the "
-                "participant keeps looking at the  +.\n\n"
-                f"R = map again     {seen_key.upper()} = go on with the average position   "
-                f"({abort_key.upper()} stops)", keys=[seen_key, "r", abort_key])
-            if key == abort_key:
-                raise Aborted
+            print(f"blind-spot map: could not be mapped ({why}); {seen_key.upper()} = go on "
+                  "with the standard blind spot (recommended)", flush=True)
+            while True:
+                key = backend.show_screen(
+                    f"The blind spot could not be mapped: {why}.\n\n"
+                    "Healthy eyes can miss the faint patch far out. Press "
+                    f"{seen_key.upper()} to run the test with the standard blind spot "
+                    "(recommended).\n\n"
+                    "R = map again (first check the other eye is FULLY covered and the "
+                    f"chin rest)\n{abort_key.upper()} = stop the test",
+                    keys=[seen_key, "r", abort_key])
+                if key != abort_key:
+                    break
+                if confirm_stop():
+                    edges = edges or [e for r in map_progress["rounds"] for e in r]
+                    record()
+                    blind_spot_map.update(status="aborted", reason=f"not mapped ({why}); "
+                                          "stopped on the could-not-map screen")
+                    raise Aborted
             if key != "r":
                 break
-        blind_spot_map.update(
-            participant_id=settings.participant_id, eye=settings.eye, attempts=attempts,
-            edges=edges, patch_diameter_deg=settings.diameter_degrees,
-            contrast=settings.blind_spot_contrast,
-            viewing_distance_mm=settings.viewing_distance_mm,
-            step_deg=settings.blind_spot_map_step_deg,
-            start_deg=settings.blind_spot_map_start_deg,
-            coarse_step_deg=settings.blind_spot_map_coarse_step_deg,
-            max_deg=settings.blind_spot_map_max_deg,
-            directions=settings.blind_spot_map_directions,
-            remap_deg=settings.blind_spot_remap_deg,
-            map_patches=sum(r["kind"] == BLIND_SPOT_MAP for r in rows))
+        record()
         if oval is None:
             blind_spot_map.update(status="not mapped: used the average", reason=why)
             return
@@ -2280,7 +2441,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             target = rng.choice((1, 2))
             ok_all, worst_all = True, float("nan")
             for interval in (1, 2):
-                tex = (texture(x, y, contrast) if interval == target
+                tex = (map_texture(x, y, contrast) if interval == target
                        else Texture(blank, centre))
                 ok, worst = probe_interval(tex, str(interval))
                 ok_all = ok_all and ok
@@ -2323,6 +2484,57 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                            "done WITHOUT an eye tracker: the eye position was not checked, "
                            "so answers at the blind spot may come from eye movements")
 
+    practice_note: Dict[str, object] = {}
+    visibility: Dict[str, object] = {}
+
+    def check_visibility() -> None:
+        """Strong test patches (the test's own stripes, the strongest contrast) at 3 deg
+        in the four quadrants and 9 deg left and right, before the map (1 Dec): blur
+        (glasses too weak or missing, the patch on the wrong eye) shows here in a few
+        seconds instead of minutes of failed map patches. All seen but one: go on.
+        More missed on BOTH sides: an operator screen. Missed on one side only: that
+        half may be blind (hemianopia) -- recorded, the test goes on."""
+        c = float(db_range["strongest_contrast"])
+        while True:
+            results = []
+            for x, y in VISIBILITY_PLACES:
+                seen = None
+                for _ in range(3):                    # an eye movement: show it again
+                    seen, rt = present(texture(x, y, c))
+                    log(VISIBILITY, None, x, y, c, bool(seen), rt,
+                        FIXATION_BREAK if seen is None else "")
+                    if seen is not None:
+                        break
+                results.append((x, y, seen is True))
+            missed = [(x, y) for x, y, ok in results if not ok]
+            both = any(x > 0 for x, _ in missed) and any(x < 0 for x, _ in missed)
+            visibility.update(seen=len(results) - len(missed), shown=len(results),
+                              missed=[list(m) for m in missed], contrast=round(c, 4),
+                              attempts=int(visibility.get("attempts", 0)) + 1)
+            if len(missed) <= 1:
+                visibility["result"] = "passed"
+                return
+            if not both:
+                visibility["result"] = "missed on one side only (a blind half?): went on"
+                return
+            visibility["result"] = "failed"
+            while True:
+                key = backend.show_screen(
+                    f"VISIBILITY CHECK: {len(missed)} of {len(results)} strong patches near "
+                    "the centre were missed.\n\nThe participant can't see the stripes near "
+                    "the centre. Check glasses / lens power for "
+                    f"{settings.viewing_distance_mm / 10:.0f} cm, the other eye's patch, "
+                    "and the chin rest.\n\n"
+                    f"R = repeat check     {seen_key.upper()} = go on anyway     "
+                    f"{abort_key.upper()} = stop", keys=[seen_key, "r", abort_key])
+                if key != abort_key:
+                    break
+                if confirm_stop():
+                    raise Aborted
+            if key == seen_key:
+                visibility["operator_choice"] = "went on although the check failed"
+                return
+
     monitor_started = False
     try:
         if watching:
@@ -2345,8 +2557,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 check_gaze_at_start()
         # Setup only (Block 2) without a blind-spot search: Block 1's instructions would
         # make the person think Block 1 starts again (lab report 17 Nov), so none.
-        if show_instructions and not (settings.setup_only and not settings.blind_spot_search):
+        def instructions(again: bool = False) -> None:
             key = backend.show_screen(
+                ("Let's practise once more.\n\n" if again else "") +
                 f"Cover your {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye.\n\n"
                 "Keep looking at the central +  all the time.\n"
                 "Striped patches will flash in different places.\n\n"
@@ -2360,11 +2573,29 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 raise Aborted
             need_settle(settings.resume_delay_ms)
 
-        for _ in range(0 if settings.setup_only else settings.practice_trials):
-            p = rng.choice(seeds or points)
-            seen, rt = present(texture(p.x_deg, p.y_deg, settings.high_contrast))
-            log(PRACTICE, None, p.x_deg, p.y_deg, settings.high_contrast, bool(seen), rt,
-                FIXATION_BREAK if seen is None else "")
+        def practice(note: str = "") -> int:
+            """The practice patches; returns how many were missed."""
+            missed = 0
+            for _ in range(0 if settings.setup_only else settings.practice_trials):
+                p = rng.choice(seeds or points)
+                seen, rt = present(texture(p.x_deg, p.y_deg, settings.high_contrast))
+                missed += int(seen is False)
+                log(PRACTICE, None, p.x_deg, p.y_deg, settings.high_contrast, bool(seen), rt,
+                    " ".join(x for x in (FIXATION_BREAK if seen is None else "", note) if x))
+            return missed
+
+        if show_instructions and not (settings.setup_only and not settings.blind_spot_search):
+            instructions()
+        # 1 Dec: 2 or more practice patches missed -> the instructions again, and the
+        # practice once more (it used to go straight on).
+        if practice() >= 2 and settings.practice_trials >= 2:
+            practice_note["repeated"] = True
+            if show_instructions:
+                instructions(again=True)
+            practice("practice again")
+
+        if settings.visibility_check and not settings.setup_only:
+            check_visibility()
 
         if settings.blind_spot_map and not settings.setup_only:
             locate_blind_spot()                 # search + map, or a saved map checked
@@ -2512,7 +2743,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         contrast_range=db_range,
         flat_field=flat_field_info(backend),
         blind_spot_map=blind_spot_map,
-        probe_rows=probe_rows,
+        probe_rows=probe_rows, visibility=visibility, practice=practice_note,
         probe_status=probe_status[0] or ("not run (aborted)" if settings.blind_spot_probe
                                          and aborted else ""),
         gaze_samples=([(round(t - t0, 4), None if g is None else round(g[0], 3),
@@ -2554,11 +2785,29 @@ def categorise(outcome: PerimetryOutcome, p: PerimetryPoint,
     return WEAK if 10 ** value_log > outcome.settings.weak_contrast else SEEN
 
 
+def correction_text(c: Optional[dict]) -> str:
+    """The correction worn, in a few words ("" when not recorded)."""
+    c = c or {}
+    worn = c.get("worn", "")
+    if not worn:
+        return ""
+    if worn == "none":
+        return "no correction"
+    out = worn
+    if c.get("lens_power_d") not in (None, ""):
+        out += f" {c['lens_power_d']} D"
+    rx = [c.get(k) for k in ("sphere_d", "cylinder_d", "axis_deg")]
+    if rx[0] not in (None, ""):
+        out += f" (Rx {rx[0]}" + (f" / {rx[1]} x {rx[2]}" if rx[1] not in (None, "") else "") + ")"
+    return out
+
+
 def summary_rows(outcome: PerimetryOutcome, table: Optional[PriorTable] = None) -> List[dict]:
     s = outcome.settings
     common = dict(participant=s.participant_id, eye=s.eye, pilot_mode=s.pilot_mode,
                   extent=s.extent, session_valid=outcome.valid,
-                  method=STRATEGY_NAMES.get(s.strategy, ZEST))
+                  method=STRATEGY_NAMES.get(s.strategy, ZEST),
+                  correction=correction_text(s.correction))
     rows = []
     for p in outcome.points:
         r = p.zest.result()
@@ -2732,6 +2981,9 @@ def _meta(outcome: PerimetryOutcome) -> dict:
                         average_xy=list(blind_spot_position(s)),
                         search=outcome.blind_spot_search,
                         map=outcome.blind_spot_map),
+        visibility_check=outcome.visibility,
+        practice=outcome.practice,
+        correction=dict(s.correction or {}),
         blind_spot_probe=dict(status=outcome.probe_status,
                               summary=probe_summary(outcome.probe_rows)),
         grid=s.extent,
