@@ -382,6 +382,11 @@ class PerimetrySettings:
     #: away for an eye movement "Keep looking at the +" shows for a moment.
     fixation_feedback: bool = True
     fixation_off_colour: str = "red"
+    #: Text about fixation during the test ("Keep looking at the +" after an eye
+    #: movement; a "Please look at the +" screen after fixation_wait_ms without it). Off
+    #: (6 Dec, the user): the red + is enough -- people read the text, and reading moves
+    #: the eye off the +. Practice feedback is not affected.
+    fixation_messages: bool = False
     #: Eye tracker: calibrate each person at the start, Tobii-style (a dot that shrinks
     #: and bursts at the centre and near the 4 corners), then measure the accuracy at 5
     #: dots with the tested eye. The accuracy limits are our suggestion (not from a
@@ -1233,7 +1238,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             else:
                 held = 0.0
             waited += POLL_MS
-            if waited >= settings.fixation_wait_ms:
+            if settings.fixation_messages and waited >= settings.fixation_wait_ms:
                 key = backend.show_screen(
                     f"Please look at the  +  in the middle.\n\nPress {seen_key.upper()} "
                     f"to go on   ({abort_key.upper()} stops).", keys=[seen_key, abort_key])
@@ -1832,7 +1837,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             if not fixated and not blink and settings.fixation_feedback:
                 # Right away, so the person knows; the next patch waits for the eye anyway.
                 fixation_colour(settings.fixation_off_colour)
-                backend.show_message("Keep looking at the  +", 1000.0, fixation=fixation)
+                if settings.fixation_messages:
+                    backend.show_message("Keep looking at the  +", 1000.0, fixation=fixation)
                 counts["fixation_feedback"] = counts.get("fixation_feedback", 0) + 1
             if not fixated and not blink:
                 need_settle(settings.look_away_settle_ms)
@@ -2471,7 +2477,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     repeats[id(item)] = repeats.get(id(item), 0) + 1
                     queue.append(item)
                     note += " (tested again later)"
-                if settings.fixation_feedback:
+                if settings.fixation_feedback and settings.fixation_messages:
                     backend.show_message("Keep looking at the  +", 1000.0, fixation=fixation)
             row = dict(trial=len(probe_rows) + 1,
                        ms_from_start=int((time.perf_counter() - t0) * 1000),

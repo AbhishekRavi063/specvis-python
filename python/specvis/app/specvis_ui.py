@@ -54,6 +54,7 @@ from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, 
                                    settings_from_dict, settings_to_dict, correction_text)
 from ..procedure.fixation import FIX_BLIND_SPOT, FIX_MOUSE, FIX_NONE, FIX_TRACKER
 from ..procedure import block2 as b2
+from ..procedure import flicker as fl
 from ..procedure.session import SessionError
 from ..procedure.prior_table import PriorTable, build_prior_table
 from . import specvis_map, store
@@ -592,7 +593,8 @@ class ResultsDialog(QDialog):
     OTHER_EYE, REPEAT = 10, 11
 
     def __init__(self, parent, info: store.SessionInfo, offer_next: bool = False,
-                 block2_folder: Optional[pathlib.Path] = None, block2_note: str = ""):
+                 block2_folder: Optional[pathlib.Path] = None, block2_note: str = "",
+                 block3_folder: Optional[pathlib.Path] = None):
         super().__init__(parent)
         self.info = info
         self.meta = _session_meta(info)
@@ -618,8 +620,11 @@ class ResultsDialog(QDialog):
         info_text.setReadOnly(True)
         tabs.addTab(info_text, "Info")
         if block2_folder is not None:
-            tabs.insertTab(1, Block2ResultsWidget(pathlib.Path(block2_folder)),
-                           "Block 2 (stripes)")
+            tabs.insertTab(1, block2_results_widget(pathlib.Path(block2_folder)),
+                           "Block 2")
+        if block3_folder is not None:
+            tabs.insertTab(2 if block2_folder is not None else 1,
+                           block2_results_widget(pathlib.Path(block3_folder)), "Block 3")
         v.addWidget(tabs, 1)
         if block2_note:
             note = _label(block2_note)
@@ -1046,8 +1051,13 @@ class ProcedureDialog(QDialog):
                               max_trials=max(self.mn.value(), self.mx.value())))
 
 
+#: In the order Aflah gave (6 Dec): Block 1 only, Blocks 1 + 2, all three; then single
+#: flicker blocks (to redo or continue one).
 TESTS = {"Block 1 only (perimetry)": "block1", "Block 1 + Block 2": "both",
-         "Block 2 only": "block2"}
+         "Blocks 1 + 2 + 3 (in a row)": "all", "Block 2 only": "block2",
+         "Block 3 only": "block3"}
+#: Tests that run on an earlier Block 1 run (no perimetry now).
+ONLY_TESTS = ("block2", "block3")
 
 
 class Block2Dialog(QDialog):
@@ -1174,6 +1184,246 @@ class Block2Dialog(QDialog):
             self.accept()
 
 
+BLOCK2_KINDS = {"Flicker perimetry (new, Aflah 5 Dec)": "flicker",
+                "Stripes test (old)": "classic"}
+
+
+def block2_kind_of(saved: Optional[dict]) -> str:
+    """A saved Block 2 entry's kind: "flicker" or "classic". Old files that hold the
+    stripes test's own settings (and no kind) stay the stripes test."""
+    saved = saved or {}
+    kind = saved.get("kind")
+    if kind in BLOCK2_KINDS.values():
+        return kind
+    return "classic" if any(k in saved for k in b2.APP_FIELDS) else "flicker"
+
+
+class FlickerDialog(QDialog):
+    """The flicker blocks' own choices (flicker.APP_FIELDS): a forced-choice ZEST (or the
+    4-2 answer-or-skip) at every Block 1 spot for each frequency. Participant, eye, screen
+    etc. come from the app."""
+
+    def __init__(self, parent, values: dict, refresh_hz: float, refresh_source: str,
+                 n_places: int, places_source: str, block1_sf: Optional[float] = None):
+        super().__init__(parent)
+        self.setWindowTitle("Block 2 settings - flicker perimetry")
+        self.refresh_hz, self.refresh_source = refresh_hz, refresh_source
+        self.n_places, self.places_source, self.block1_sf = n_places, places_source, block1_sf
+        v = dict(fl.app_settings(values))
+        form = QFormLayout(self)
+        self.method = QComboBox()
+        self.method.addItems(list(fl.METHODS))
+        self.method.setCurrentText(v["method"])
+        self.freqs = QLineEdit(", ".join(f"{f:g}" for f in v["frequencies"]))
+        self.freqs.setPlaceholderText("e.g. 30, 40")
+        self.freqs3 = QLineEdit(", ".join(f"{f:g}" for f in v["block3_frequencies"]))
+        self.freqs3.setPlaceholderText("e.g. 6, 10, 20")
+        self.flicker = QComboBox()
+        self.flicker.addItems(list(fl.FLICKERS))
+        self.flicker.setCurrentText(v["flicker"])
+        self.sf = _spin(0.5, 20.0, v["spatial_frequency_cpd"], 0.5, 1, " c/°")
+        self.size = _spin(0.5, 10.0, v["diameter_degrees"], 0.5, 1, " °")
+        self.train = _spin(0.5, 10.0, v["train_ms"] / 1000.0, 0.5, 1, " s")
+        self.gap_min = _spin(0.0, 5.0, v["iti_min_ms"] / 1000.0, 0.05, 2, " s")
+        self.gap_max = _spin(0.0, 5.0, v["iti_max_ms"] / 1000.0, 0.05, 2, " s")
+        self.answers = _ispin(4, 40, int(v["zest_max_trials"]), " answers")
+        self.practice = _ispin(0, 40, int(v["practice_trials"]), " trials")
+        self.answer = _spin(0.0, 5.0, v["response_ms"] / 1000.0, 0.1, 1, " s")
+        self.catch = _spin(0.0, 50.0, 100.0 * v["catch_fraction"], 1.0, 0, " %")
+        self.brk = _ispin(0, 2000, int(v["break_every"]), " trials")
+        self.blind = QCheckBox("Test the natural blind spot too (Block 1's left-out spots)")
+        self.blind.setChecked(bool(v["blind_spot"]))
+        self.start_b1 = QCheckBox("Start each staircase at the spot's Block 1 threshold")
+        self.start_b1.setChecked(bool(v["start_from_block1"]))
+        self.again = QCheckBox("Repeat trials with an eye movement")
+        self.again.setChecked(bool(v["repeat_broken"]))
+        self.task = _label("", "small")
+        form.addRow(self.task)
+        form.addRow("Method", self.method)
+        form.addRow("Block 2 frequencies (Hz)", self.freqs)
+        form.addRow("Block 3 frequencies (Hz)", self.freqs3)
+        form.addRow("Flicker", self.flicker)
+        form.addRow("Stripe frequency", self.sf)
+        form.addRow("Patch size", self.size)
+        form.addRow("Patch time", self.train)
+        form.addRow("Gap before each patch, from", self.gap_min)
+        form.addRow("... to", self.gap_max)
+        form.addRow("ZEST: answers per spot (most)", self.answers)
+        form.addRow("Practice (strong patches near the +)", self.practice)
+        form.addRow("Answer time after the patch (4-2)", self.answer)
+        form.addRow("Catch trials (nothing shown; 4-2)", self.catch)
+        form.addRow("Break every", self.brk)
+        form.addRow(self.blind)
+        form.addRow(self.start_b1)
+        form.addRow(self.again)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setMinimumWidth(520)
+        self.info.setMinimumHeight(110)
+        self.info.setAlignment(Qt.AlignmentFlag.AlignTop)
+        form.addRow(self.info)
+        b = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                             QDialogButtonBox.StandardButton.Cancel)
+        b.accepted.connect(self._accept)
+        b.rejected.connect(self.reject)
+        self.ok_button = b.button(QDialogButtonBox.StandardButton.Ok)
+        form.addRow(b)
+        self.blind.toggled.connect(self._update)
+        self.freqs.textChanged.connect(self._update)
+        self.freqs3.textChanged.connect(self._update)
+        self.flicker.currentIndexChanged.connect(self._update)
+        self.method.currentIndexChanged.connect(self._update)
+        for w in (self.sf, self.size, self.train, self.answer, self.catch, self.brk,
+                  self.gap_min, self.gap_max, self.answers, self.practice):
+            w.valueChanged.connect(self._update)
+        self._update()
+
+    def values(self) -> dict:
+        """Raises ValueError when a frequency cannot be read."""
+        def read(e):
+            return [float(f) for f in e.text().replace(";", ",").split(",") if f.strip()]
+        return dict(method=self.method.currentText(),
+                    frequencies=read(self.freqs), block3_frequencies=read(self.freqs3),
+                    flicker=self.flicker.currentText(),
+                    spatial_frequency_cpd=self.sf.value(), diameter_degrees=self.size.value(),
+                    train_ms=round(self.train.value() * 1000.0),
+                    iti_min_ms=round(self.gap_min.value() * 1000.0),
+                    iti_max_ms=round(self.gap_max.value() * 1000.0),
+                    zest_max_trials=self.answers.value(),
+                    practice_trials=self.practice.value(),
+                    response_ms=round(self.answer.value() * 1000.0),
+                    catch_fraction=self.catch.value() / 100.0, break_every=self.brk.value(),
+                    start_from_block1=self.start_b1.isChecked(),
+                    blind_spot=self.blind.isChecked(),
+                    repeat_broken=self.again.isChecked())
+
+    def problem(self) -> Optional[str]:
+        try:
+            for block in (2, 3):
+                try:
+                    fl.flicker_settings(self.values(), block=block).validate(
+                        self.refresh_hz or None)
+                except SessionError as e:
+                    return f"Block {block}: {e}"
+        except ValueError:
+            return "A frequency is not a number: write e.g.  30, 40"
+        return None
+
+    def _update(self, *_) -> None:
+        zest = self.method.currentText() == fl.ZEST_FC
+        self.answer.setEnabled(not zest)
+        self.catch.setEnabled(not zest)
+        self.answers.setEnabled(zest)
+        self.task.setText(
+            "Forced choice: after every patch LEFT arrow = horizontal stripes, RIGHT = "
+            "vertical, guessing if nothing was seen; no time limit. ZEST allows for the 50 % "
+            "guessing; no catch trials." if zest else
+            "LEFT arrow = horizontal stripes, RIGHT = vertical, nothing if not seen. A right "
+            "answer counts as seen (4-2 staircase).")
+        problem = self.problem()
+        self.ok_button.setEnabled(problem is None)
+        if problem:
+            self.info.setText(f"<b style='color:#A32D2D'>{problem}</b>")
+            return
+        v = self.values()
+        lines = []
+        if self.refresh_hz:
+            lines.append(f"On this screen ({self.refresh_hz:.2f} Hz, {self.refresh_source}):")
+        for block in (2, 3):
+            settings = fl.flicker_settings(v, block=block)
+            if self.refresh_hz:
+                rows = fl.rate_table(settings, self.refresh_hz)
+                shown = "; ".join(f"{r['requested_hz']:g} -> {r['shown_hz']:g} Hz "
+                                  f"({r['frames_per_state']} frames)" for r in rows)
+                lines.append(f"Block {block}: {shown}")
+                off = [r for r in rows if not r["exact"]]
+                if off:
+                    lines.append("<b style='color:#A32D2D'>Not exact on this screen: "
+                                 + ", ".join(f"{r['requested_hz']:g} Hz is shown as "
+                                             f"{r['shown_hz']:g}" for r in off) + "</b>")
+            est = fl.estimate(settings, max(0, self.n_places))
+            lines.append(f"Block {block}: about {est['trials']} trials"
+                         + (f" ({est['catches']} catch)" if est["catches"] else "") +
+                         f" on {self.n_places} places x {len(settings.frequencies)} "
+                         f"frequencies: about {est['minutes']:.0f} min.")
+        lines.append(f"Places: {self.places_source}. Without the setup; our estimate: "
+                     + ("~12 answers per spot and frequency (fewer where not seen), answer "
+                        "~0.75 s after the patch." if zest else "~7 patches per staircase."))
+        if self.block1_sf is not None and abs(self.block1_sf - v["spatial_frequency_cpd"]) > 1e-9:
+            lines.append(f"<b style='color:#A32D2D'>Stripe frequency differs from Block 1's "
+                         f"({self.block1_sf:g} c/°): Block 1's thresholds were measured "
+                         "with that.</b>")
+        self.info.setText("<br>".join(lines))
+
+    def _accept(self) -> None:
+        if self.problem() is None:
+            self.accept()
+
+
+class FlickerResultsWidget(QWidget):
+    """The flicker Block 2: per frequency, spots with a threshold and mean dB, and the
+    maps (one per frequency)."""
+
+    def __init__(self, folder: pathlib.Path):
+        super().__init__()
+        v = QVBoxLayout(self)
+        try:
+            with open(folder / "overall.csv", newline="") as f:
+                rows = list(csv.DictReader(f))
+            meta = json.loads((folder / "session.json").read_text())
+        except (OSError, ValueError, KeyError) as e:
+            v.addWidget(_label(f"Block 2 results could not be read: {e}"))
+            return
+        allr = next((r for r in rows if r.get("condition") == "all"), {})
+        head = (f"<b style='font-size:17px'>Block 2 (flicker perimetry)"
+                + ("" if meta.get("session_valid", True) else " - STOPPED EARLY") + "</b>"
+                f" &nbsp; wrong {allr.get('wrong', '?')} of {allr.get('answered', '?')} "
+                f"answers, catch trials {allr.get('catch_trials', '?')}, false presses "
+                f"{allr.get('false_presses', '?')}")
+        v.addWidget(QLabel(head))
+        cols = ["condition", "shown_hz", "spots", "with_threshold", "not_seen_at_max",
+                "better_than_range", "not_finished", "blind_spot_seen", "mean_db"]
+        names = ["Frequency", "Shown (Hz)", "Spots", "Threshold found", "Not seen at max",
+                 "Seen at min", "Not finished", "Blind spot seen", "Mean dB"]
+        body = [r for r in rows if r.get("condition") != "all"]
+        t = QTableWidget(len(body), len(cols))
+        t.setHorizontalHeaderLabels(names)
+        for i, r in enumerate(body):
+            for j, c in enumerate(cols):
+                t.setItem(i, j, QTableWidgetItem(str(r.get(c, ""))))
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table = t
+        h = QHBoxLayout()
+        h.addWidget(t, 1)
+        h.addWidget(FitImage(folder / "maps_all.png", "(no maps: see the log)"), 2)
+        v.addLayout(h, 1)
+        zest = (meta.get("settings") or {}).get("method", fl.STAIRCASE_42) == fl.ZEST_FC
+        v.addWidget(_label(("A spot's dB per frequency comes from its own forced-choice ZEST "
+                            "(contrast answered right ~80 % of the time; 50 % = guessing)."
+                            if zest else
+                            "A spot's dB per frequency comes from its own 4-2 staircase; a "
+                            "right direction answer counted as seen.")
+                           + " Blind spot seen = natural blind-spot spots with a threshold "
+                           "(left out of the mean dB).", "small"))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(_button("Open Block 2 folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(folder)))))
+        v.addLayout(row)
+
+
+def block2_results_widget(folder: pathlib.Path) -> QWidget:
+    """The right results view for a Block 2 folder (flicker or the old stripes test)."""
+    try:
+        kind = json.loads((pathlib.Path(folder) / "session.json").read_text()).get("kind")
+    except (OSError, ValueError, AttributeError):
+        kind = None
+    if kind == "flicker":
+        return FlickerResultsWidget(pathlib.Path(folder))
+    return Block2ResultsWidget(pathlib.Path(folder))
+
+
 class Block2ResultsWidget(QWidget):
     """% direction right per condition and place group, with p vs 50 %, catch trials,
     and the grey map (from tools/block2_report.py)."""
@@ -1225,7 +1475,7 @@ class Block2ResultsDialog(QDialog):
         self.setWindowTitle(f"Block 2 results - {folder.name}")
         self.resize(1150, 700)
         v = QVBoxLayout(self)
-        self.results = Block2ResultsWidget(folder)
+        self.results = block2_results_widget(folder)
         v.addWidget(self.results, 1)
         row = QHBoxLayout()
         if offer_next:
@@ -1278,6 +1528,11 @@ class SpecvisWindow(QMainWindow):
         #: What START runs: "block1" (perimetry, the default), "both" or "block2".
         self.test = "block1"
         self.block2 = b2.app_defaults()
+        #: Which Block 2: "flicker" (the new design, default) or "classic" (stripes test).
+        self.block2_kind = "flicker"
+        self.flicker = fl.app_defaults()
+        #: A stopped flicker Block 2/3 folder to continue (None = a fresh run).
+        self.continue_choice: Optional[str] = None
         #: "Block 2 only": a Block 1 run chosen by hand (None = the latest finished one).
         self.block1_choice: Optional[str] = None
         self.process: Optional[QProcess] = None
@@ -1440,6 +1695,7 @@ class SpecvisWindow(QMainWindow):
                 return
             self.patient = self.people.get(d.patient().id)
             self.block1_choice = None
+            self.continue_choice = None
             self._show_patient()
             self._refresh()
 
@@ -1449,6 +1705,7 @@ class SpecvisWindow(QMainWindow):
         if d.exec() and d.selected():
             self.patient = d.selected()
             self.block1_choice = None
+            self.continue_choice = None
             self._show_patient()
             self._refresh()
 
@@ -1781,10 +2038,11 @@ class SpecvisWindow(QMainWindow):
             bl.addLayout(_row([_lab(name, 190, 40, 18), box], spacing=10))
         self.f_test = _fixed(QComboBox(), 200, 40)
         self.f_test.addItems(list(TESTS))
-        self.f_test.setToolTip("Block 1 only: the perimetry, as before.  Block 1 + Block 2: "
-                               "one session, the setup once, then the stripes test on the map "
-                               "just measured.  Block 2 only: the stripes test on this "
-                               "person's latest finished Block 1 run for this eye.")
+        self.f_test.setToolTip("Block 1 only: the perimetry.  Blocks 1 + 2 + 3: one session, "
+                               "the setup once, then flicker Block 2 (30, 40 Hz) and Block 3 "
+                               "(6, 10, 20 Hz) on the map just measured.  Block 2 only / "
+                               "Block 3 only: that block on this person's latest finished "
+                               "Block 1 run for this eye (also to redo a block).")
         self.f_test.currentIndexChanged.connect(self._read_test)
         bl.addLayout(_row([_lab("Test", 190, 40, 18), self.f_test], spacing=10))
         self.b_block2 = _fixed(_button("Block 2 settings…", self.block2_settings), 195, 40)
@@ -1792,6 +2050,12 @@ class SpecvisWindow(QMainWindow):
         self.b_block1_run.setToolTip("Block 2 only: pick a Block 1 run folder by hand "
                                      "(default: the latest finished one)")
         bl.addLayout(_row([self.b_block2, self.b_block1_run], spacing=10))
+        self.b_continue = _fixed(_button("Continue stopped block…", self.choose_continue),
+                                 400, 40)
+        self.b_continue.setToolTip("Flicker Block 2 or 3 stopped early: go on where it "
+                                   "stopped (its own settings). To redo a block instead, "
+                                   "choose 'Block 2 only' or 'Block 3 only' and START.")
+        bl.addLayout(_row([self.b_continue], spacing=10))
         self.f_procedure = _fixed(QComboBox(), 200, 40)
         self.f_procedure.addItems(["SITA Fast", "ZEST (full)", "Full Threshold (4-2)"])
         self.f_procedure.setToolTip("SITA Fast: SITA Fast's published rules around a ZEST engine "
@@ -1839,6 +2103,7 @@ class SpecvisWindow(QMainWindow):
         if self._loading:
             return
         self.test = TESTS[self.f_test.currentText()]
+        self.continue_choice = None
         self._refresh()
 
     def _show_test(self) -> None:
@@ -1882,7 +2147,7 @@ class SpecvisWindow(QMainWindow):
 
     def block2_places(self):
         """How many places Block 2 will show, and where they come from."""
-        if self.test == "block2":
+        if self.test in ONLY_TESTS:
             run = self.block1_run()
             if run is None:
                 return 0, "no Block 1 run found"
@@ -1890,15 +2155,15 @@ class SpecvisWindow(QMainWindow):
                 places, meta = b2.load_block1(run)
             except SessionError:
                 return 0, "the Block 1 run cannot be read"
-            n = sum(1 for pl in places if self.block2.get("blind_spot", True)
+            n = sum(1 for pl in places if self._b2_blind_spot()
                     or pl.kind != b2.BLIND_SPOT)
             return n, f"Block 1 run {run.name}"
         kept, dropped = grid_points(self.settings)
-        n = len(kept) + (len(dropped) if self.block2.get("blind_spot", True) else 0)
+        n = len(kept) + (len(dropped) if self._b2_blind_spot() else 0)
         return n, "this grid, estimated" + (" +blind spot" if dropped else "")
 
     def _block1_sf(self) -> Optional[float]:
-        if self.test != "block2":
+        if self.test not in ONLY_TESTS:
             return self.settings.spatial_frequency_cpd
         run = self.block1_run()
         try:
@@ -1906,13 +2171,42 @@ class SpecvisWindow(QMainWindow):
         except (TypeError, KeyError, ValueError, SessionError):
             return None
 
+    def _b2_blind_spot(self) -> bool:
+        """Whether Block 2 shows patches at the natural blind spot (the flicker test:
+        yes by default, Aflah 6 Dec)."""
+        if self.block2_kind == "flicker":
+            return bool(fl.app_settings(self.flicker)["blind_spot"])
+        return bool(self.block2.get("blind_spot", True))
+
+    def _b2_sf(self) -> float:
+        v = fl.app_settings(self.flicker) if self.block2_kind == "flicker" \
+            else b2.app_settings(self.block2)
+        return float(v["spatial_frequency_cpd"])
+
     def block2_settings(self) -> None:
+        names = list(BLOCK2_KINDS)
+        current = next(k for k, v in BLOCK2_KINDS.items() if v == self.block2_kind)
+        name, ok = QInputDialog.getItem(self, "Block 2", "Which Block 2?", names,
+                                        names.index(current), False)
+        if not ok:
+            return
+        kind = BLOCK2_KINDS[name]
+        old_kind, self.block2_kind = self.block2_kind, kind
         hz, source = self.known_refresh()
         n, where = self.block2_places()
-        d = Block2Dialog(self, self.block2, hz, source, n, where, self._block1_sf())
-        if d.exec():
-            self.block2 = b2.app_settings(d.values())
-            self._refresh()
+        if kind == "flicker":
+            d = FlickerDialog(self, self.flicker, hz, source, n, where, self._block1_sf())
+            if d.exec():
+                self.flicker = fl.app_settings(d.values())
+                self._refresh()
+                return
+        else:
+            d = Block2Dialog(self, self.block2, hz, source, n, where, self._block1_sf())
+            if d.exec():
+                self.block2 = b2.app_settings(d.values())
+                self._refresh()
+                return
+        self.block2_kind = old_kind
 
     def choose_block1(self) -> None:
         start = self.block1_run() or self.perimetry_dir
@@ -1927,7 +2221,38 @@ class SpecvisWindow(QMainWindow):
         self.block1_choice = path
         self._refresh()
 
+    def choose_continue(self) -> None:
+        """Pick a stopped flicker Block 2/3 folder to continue."""
+        start = self.block2_dir.parent
+        path = QFileDialog.getExistingDirectory(self, "Choose a stopped Block 2 or 3 run",
+                                                str(start))
+        if not path:
+            return
+        try:
+            cs, rows = fl.continue_settings(path)
+        except SessionError as e:
+            QMessageBox.warning(self, "Continue", str(e))
+            return
+        if cs.eye in ("L", "R") and cs.eye != self.settings.eye:
+            self.f_eye.setCurrentIndex(0 if cs.eye == "R" else 1)
+        self.test = f"block{cs.block}"
+        self._show_test()
+        self.continue_choice = path
+        self._refresh()
+
     def block2_text(self) -> str:
+        if self.block2_kind == "flicker":
+            f = fl.app_settings(self.flicker)
+            b2s = " / ".join(f"{x:g}" for x in f["frequencies"])
+            b3s = " / ".join(f"{x:g}" for x in f["block3_frequencies"])
+            if self.test == "block3":
+                hz = f"Block 3 {b3s} Hz"
+            elif self.test in ("block2", "both"):
+                hz = f"Block 2 {b2s} Hz"
+            else:
+                hz = f"Block 2 {b2s} Hz, Block 3 {b3s} Hz"
+            return (f"flicker perimetry, {hz}, {f['flicker']}, "
+                    f"{f['train_ms'] / 1000:g} s patch, answer or skip")
         v = b2.app_settings(self.block2)
         return ("forced choice" if v["forced_choice"] else "press only if seen") + ", rating " \
             + ("on" if v["awareness_rating"] else "off") + ", rates " \
@@ -2092,11 +2417,27 @@ class SpecvisWindow(QMainWindow):
             out.append(str(e))
         if self.test != "block1":
             try:
-                b2.block2_settings(self.block2).validate()
+                if self.block2_kind == "flicker":
+                    fl.flicker_settings(self.flicker).validate()
+                else:
+                    b2.block2_settings(self.block2).validate()
             except (SessionError, TypeError, ValueError) as e:
                 out.append(f"Block 2 settings: {e}")
-            if self.test == "block2" and self.patient is not None and self.block1_run() is None:
-                out.append(f"Block 2 only: no finished Block 1 run for {self.patient.id}, "
+            if self.test in ("block3", "all") and self.block2_kind != "flicker":
+                out.append("Block 3 exists only with the flicker test: choose it in "
+                           "Block 2 settings.")
+            if self.continue_choice:
+                try:
+                    cs, _ = fl.continue_settings(self.continue_choice)
+                    if self.patient is not None and (cs.participant_id != self.patient.id
+                                                     or cs.eye != self.settings.eye):
+                        out.append(f"Continue: that run is {cs.participant_id}, {cs.eye} eye; "
+                                   f"the app is on {self.patient.id}, {self.settings.eye} eye.")
+                except SessionError as e:
+                    out.append(f"Continue: {e}")
+            elif (self.test in ONLY_TESTS and self.patient is not None
+                    and self.block1_run() is None):
+                out.append(f"Block 2/3 only: no finished Block 1 run for {self.patient.id}, "
                            f"{self.settings.eye} eye. Run Block 1 first, or choose a Block 1 "
                            "run (Step 4).")
         return out
@@ -2200,20 +2541,24 @@ class SpecvisWindow(QMainWindow):
         lines.append(f"Test               {test_name}"
                      + (f" ({self.block2_text()})" if self.test != "block1" else ""))
         b1_sf = self._block1_sf() if self.test != "block1" else None
-        b2_sf = float(b2.app_settings(self.block2)["spatial_frequency_cpd"])
+        b2_sf = self._b2_sf()
         if b1_sf is not None and abs(b1_sf - b2_sf) > 1e-9:
             lines.append(f"NOTE               Block 2 stripes {b2_sf:g} c/° differ from Block 1's "
                          f"{b1_sf:g} c/°: Block 1's thresholds were measured with {b1_sf:g}")
-        if self.test == "block2":
+        if self.continue_choice:
+            lines.append(f"CONTINUE           {pathlib.Path(self.continue_choice).name} "
+                         "(the stopped run's own settings and Block 1 map)")
+            lines = [x for x in lines if not x.startswith(("Procedure ", "Normal table "))]
+        elif self.test in ONLY_TESTS:
             run = self.block1_run()
             lines.append(f"Block 1 run        {run.name if run else '(none found)'}"
                          + (" (chosen by hand)" if self.block1_choice else " (latest finished)"))
             lines = [x for x in lines if not x.startswith(("Procedure ", "Normal table "))]
         blk2 = self.test != "block1"
         self.b_block2.setEnabled(blk2)
-        self.b_block1_run.setEnabled(self.test == "block2")
+        self.b_block1_run.setEnabled(self.test in ONLY_TESTS and not self.continue_choice)
         for w in (self.f_procedure, self.b_proc_settings, self.f_pilot):
-            w.setEnabled(self.test != "block2")
+            w.setEnabled(self.test not in ONLY_TESTS)
         problems = self.problems()
         if problems:
             lines += ["", "BEFORE YOU CAN START:"] + ["  - " + x for x in problems]
@@ -2285,7 +2630,7 @@ class SpecvisWindow(QMainWindow):
             name = path.stem.replace("_", " ")
             store.save_settings_file(path, name, "Saved from Specvis - ReFreM.",
                                      settings_to_dict(self.settings), test=self.test,
-                                     block2=b2.app_settings(self.block2))
+                                     block2=self._block2_saved())
             self.presets = store.list_presets(self.presets_dir)
             self.settings_name = name
             self.f_settings.setText(name)
@@ -2295,7 +2640,15 @@ class SpecvisWindow(QMainWindow):
         Block 2's defaults)."""
         self.test = preset.test if preset.test in TESTS.values() else "block1"
         self.block2 = b2.app_settings(preset.block2)
+        self.block2_kind = block2_kind_of(preset.block2)
+        self.flicker = fl.app_settings((preset.block2 or {}).get("flicker"))
         self._show_test()
+
+    def _block2_saved(self) -> dict:
+        """Block 2 as presets and the last-used file keep it: the stripes test's settings,
+        plus "kind" and the flicker test's settings."""
+        return dict(b2.app_settings(self.block2), kind=self.block2_kind,
+                    flicker=fl.app_settings(self.flicker))
 
     def build_table(self) -> None:
         summaries = sorted(self.perimetry_dir.glob("*/summary.csv"))
@@ -2326,7 +2679,10 @@ class SpecvisWindow(QMainWindow):
                 "flat_field": (dataclasses.asdict(self.current_flat_field())
                                if self.current_flat_field() else None),
                 "test": self.test, "block2": b2.app_settings(self.block2),
-                "block1_folder": (self.block1_choice or "") if self.test == "block2" else ""}
+                "block2_kind": self.block2_kind, "flicker": fl.app_settings(self.flicker),
+                "block1_folder": (self.block1_choice or "") if self.test in ONLY_TESTS else "",
+                "continue_folder": (self.continue_choice or "")
+                if self.test in ONLY_TESTS else ""}
 
     def _write_job(self) -> pathlib.Path:
         path = self._job_dir / "job.json"
@@ -2349,7 +2705,10 @@ class SpecvisWindow(QMainWindow):
             return
         self._save_last()
         job_path = self._write_job()
-        what = {"block1": "Block 1", "both": "Block 1 + Block 2", "block2": "Block 2"}[self.test]
+        what = {"block1": "Block 1", "both": "Block 1 + Block 2", "block2": "Block 2",
+                "block3": "Block 3", "all": "Blocks 1 + 2 + 3"}[self.test]
+        if self.continue_choice:
+            what = f"Continuing {what}"
         self.status.setText(f"{what} running on the stimulus screen: {self.patient.id}, "
                             f"{self.settings.eye} eye ...")
         self.log.clear()
@@ -2393,17 +2752,27 @@ class SpecvisWindow(QMainWindow):
             QMessageBox.warning(self, "Could not run", result["error"])
             return
         self.last_result = result
+        self.continue_choice = None
         b2_folder = result.get("block2_folder")
-        note = result.get("block2_skipped") or (
-            f"Block 2 could not run: {result['block2_error']}"
-            if result.get("block2_error") else "")
-        if "folder" not in result:                    # Block 2 only
-            if not b2_folder:
-                self.status.setText("Block 2 ended without a result (see the log).")
+        b3_folder = result.get("block3_folder")
+        notes = []
+        for b in (2, 3):
+            if result.get(f"block{b}_skipped"):
+                notes.append(result[f"block{b}_skipped"])
+            if result.get(f"block{b}_error"):
+                notes.append(f"Block {b} could not run: {result[f'block{b}_error']}")
+            if result.get(f"block{b}_aborted"):
+                notes.append(f"Block {b} was stopped early: what was done is saved and "
+                             "mapped. Use 'Continue stopped block' to go on later.")
+        note = "\n".join(notes)
+        if "folder" not in result:                    # Block 2 or 3 only
+            folder = b3_folder or b2_folder
+            if not folder:
+                self.status.setText("The block ended without a result (see the log).")
                 return
-            self.status.setText(f"Block 2 saved automatically: {b2_folder}")
+            self.status.setText(f"Saved automatically: {folder}" + (f"\n{note}" if note else ""))
             self._refresh()
-            self.show_block2_results(pathlib.Path(b2_folder))
+            self.show_block2_results(pathlib.Path(folder))
             return
         info = store.read_session(pathlib.Path(result["folder"]))
         if info is None:
@@ -2412,12 +2781,14 @@ class SpecvisWindow(QMainWindow):
         self.last_session = info
         self.status.setText(f"Saved automatically: {info.folder}"
                             + (f"\nBlock 2: {b2_folder}" if b2_folder else "")
+                            + (f"\nBlock 3: {b3_folder}" if b3_folder else "")
                             + (f"\n{note}" if note else ""))
         self._refresh()
         if note:
-            QMessageBox.information(self, "Block 2", note)
-        if b2_folder or note:
-            self.show_results(info, pathlib.Path(b2_folder) if b2_folder else None, note)
+            QMessageBox.information(self, "Blocks 2 and 3", note)
+        if b2_folder or b3_folder or note:
+            self.show_results(info, pathlib.Path(b2_folder) if b2_folder else None, note,
+                              pathlib.Path(b3_folder) if b3_folder else None)
         else:
             self.show_results(info)
 
@@ -2425,6 +2796,7 @@ class SpecvisWindow(QMainWindow):
         """Same Test choice, other eye."""
         self.f_eye.setCurrentIndex(1 if eye == "R" else 0)
         self.block1_choice = None
+        self.continue_choice = None
         QMessageBox.information(self, "Other eye",
                                 f"Cover the {'RIGHT' if eye == 'R' else 'LEFT'} eye, "
                                 "then press OK to start.")
@@ -2437,9 +2809,10 @@ class SpecvisWindow(QMainWindow):
         elif choice == Block2ResultsDialog.REPEAT:
             self.start_test()
 
-    def show_results(self, info: store.SessionInfo, block2_folder=None, note: str = "") -> None:
+    def show_results(self, info: store.SessionInfo, block2_folder=None, note: str = "",
+                     block3_folder=None) -> None:
         choice = ResultsDialog(self, info, offer_next=True, block2_folder=block2_folder,
-                               block2_note=note).exec()
+                               block2_note=note, block3_folder=block3_folder).exec()
         if choice == ResultsDialog.OTHER_EYE:
             self._other_eye(info.eye)
         elif choice == ResultsDialog.REPEAT:
@@ -2469,7 +2842,7 @@ class SpecvisWindow(QMainWindow):
                 flat_field=self.flat_field_id,
                 screen=self.f_screen.currentIndex(), fullscreen=self.f_fullscreen.isChecked(),
                 settings_name=self.settings_name, settings=settings_to_dict(self.settings),
-                test=self.test, block2=b2.app_settings(self.block2)),
+                test=self.test, block2=self._block2_saved()),
                 indent=2))
         except OSError:
             pass

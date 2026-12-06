@@ -10,12 +10,21 @@ window and the app's Qt window never share an event loop (on a Mac they cannot).
 screen, then Block 2 on the map just measured (the tracker setup once); ``"block2"`` =
 Block 2 only, on ``"block1_folder"`` or this person's latest finished Block 1 run.
 ``"block2"`` in the job holds the app's Block 2 settings (see block2.APP_FIELDS).
+``"block2_kind"``: ``"classic"`` (or absent) = the stripes test of block2.py;
+``"flicker"`` = the flicker perimetry of flicker.py (Aflah's design, 5-6 Dec), whose
+settings are in ``"flicker"`` (see flicker.APP_FIELDS). Both save in the Block 2 folder.
+With the flicker kind there is a Block 3 too (Aflah, 6 Dec): Block 2 = 30 and 40 Hz,
+Block 3 = 6, 10 and 20 Hz. ``"block3"`` = Block 3 only; ``"all"`` = Block 1, Block 2,
+Block 3 in a row (pause screens between, one tracker setup). A stopped block keeps what
+it did (files and maps); ``"continue_folder"`` (with ``"block2"`` or ``"block3"``) goes
+on with that stopped flicker run, with its own settings, into a new folder.
 
 ``JOB.json`` holds ``{"settings": {...}, "screen": 0, "fullscreen": true}``, the chosen
 luminance ``"scale"`` and, when chosen in Step 2, a ``"flat_field"`` map (screen evenness
 correction; absent or null = off, nothing drawn differently).
 The result file holds ``{"folder": ..., "valid": ...}`` (Block 1) and/or
-``{"block2_folder": ..., "block2_valid": ..., "block2_aborted": ...}``, or
+``{"block2_folder": ..., "block2_valid": ..., "block2_aborted": ...}`` (and the same
+with ``block3_``), or
 ``{"block2_skipped": reason}``, or ``{"error": ...}``.
 """
 
@@ -40,12 +49,32 @@ from specvis.procedure.perimetry import (background_for, default_calibration,  #
 from specvis.procedure.prior_table import PriorTable  # noqa: E402
 from specvis.procedure.session import SessionError  # noqa: E402
 from specvis.procedure.fixation import FIX_MOUSE, FIX_NONE, FIX_TRACKER, monitor_for  # noqa: E402
+from specvis.procedure.flicker import unique_dir  # noqa: E402
 
-TESTS = ("block1", "both", "block2")
+TESTS = ("block1", "both", "block2", "block3", "all")
+#: Tests that need the flicker kind (Block 3 exists only there).
+FLICKER_ONLY = ("block3", "all")
 PAUSE_TEXT = ("Part 1 finished. Well done.\n\nShort break: rest your eyes, stay in the "
               "chin rest.\n\nNext: THE STRIPES TEST. A new task, not the flash test:\n"
               "you will say which way the stripes went\n(LEFT arrow = horizontal,  "
               "RIGHT arrow = vertical).\n\nPress SPACE when ready.")
+
+FLICKER_PAUSE_TEXT = ("Part 1 finished. Well done.\n\nShort break: rest your eyes, stay "
+                      "in the chin rest.\n\nNext: THE FLICKER TEST. Flickering stripes;\n"
+                      "if you see them, say which way they go\n(LEFT arrow = horizontal,  "
+                      "RIGHT arrow = vertical).\nIf you see nothing, do not press.\n\n"
+                      "Press SPACE when ready.")
+BLOCK2_KINDS = ("classic", "flicker")
+
+
+def flicker_pause_text(block: int, done: str) -> str:
+    """The pause screen before flicker Block 2 or 3."""
+    which = "30 and 40 Hz" if block == 2 else "6, 10 and 20 Hz"
+    return (f"{done} finished. Well done.\n\nShort break: rest your eyes, stay in the "
+            f"chin rest.\n\nNext: BLOCK {block}, THE FLICKER TEST ({which}).\n"
+            "Flickering stripes; if you see them, say which way they go\n(LEFT arrow = "
+            "horizontal,  RIGHT arrow = vertical).\nIf you see nothing, do not press.\n\n"
+            "Press SPACE when ready.  (ESCAPE = stop here; what is done is saved.)")
 
 CHECK_BOX_MM = 100.0
 
@@ -151,6 +180,11 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
     test = job.get("test") or "block1"
     if test not in TESTS:
         raise ValueError(f"unknown test {test!r}")
+    kind = job.get("block2_kind") or "classic"
+    if kind not in BLOCK2_KINDS:
+        raise ValueError(f"unknown Block 2 kind {kind!r}")
+    if test in FLICKER_ONLY and kind != "flicker":
+        raise ValueError(f"test {test!r} needs the flicker Block 2 (block2_kind 'flicker')")
     settings, calibration = settings_and_calibration(job)
     _, background = background_for(settings, calibration)
     result: dict = {"test": test}
@@ -168,12 +202,12 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
     if problem:
         return refuse(problem)
     # One monitor for both blocks: one tracker connection, calibrated once.
-    if (monitor is None and test == "both"
+    if (monitor is None and test in ("both", "all")
             and settings.fixation_monitoring in (FIX_TRACKER, FIX_MOUSE)):
         monitor = monitor_for(settings.fixation_monitoring, settings.eye)
 
     block1_folder = ""
-    if test in ("block1", "both"):
+    if test in ("block1", "both", "all"):
         spots = blind_spots or BlindSpotStore()
         try:
             # This person's blind spot from an earlier session, if the map is on: the
@@ -187,13 +221,16 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
         except SessionError as error:
             return refuse(str(error))
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        folder = write_outputs(outcome,
-                               perimetry_dir / f"{settings.participant_id}_{settings.eye}_{stamp}",
+        folder = write_outputs(outcome, unique_dir(
+                               perimetry_dir / f"{settings.participant_id}_{settings.eye}_{stamp}"),
                                table)
         spots.add(settings.participant_id, settings.eye, outcome.blind_spot_map, folder.name)
         result.update(folder=str(folder), valid=outcome.valid)
         print(f"saved {folder}", flush=True)
-        if test == "block1":
+        if test == "block1" or (outcome.aborted and test == "all"):
+            if test == "all":
+                result["block2_skipped"] = ("Block 1 was stopped early, so Blocks 2 and 3 "
+                                            "did not start. Its results so far are saved.")
             finish()
             backend.show_screen(results_text(outcome).replace(
                 "Press SPACE to finish.", "Press SPACE to go back to the app."),
@@ -210,10 +247,18 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
                 results_marks(outcome, table))
             return 0
         block1_folder = str(folder)
+        if test == "all":
+            return run_flicker_blocks(job, backend, settings, calibration, block1_folder,
+                                      test, result, finish, refuse, block2_dir, rng,
+                                      show_instructions, monitor, blocks=(2, 3),
+                                      pause_first=True)
         if show_instructions and backend.show_screen(
-                PAUSE_TEXT, keys=["space", settings.cancel_key]) == settings.cancel_key:
+                FLICKER_PAUSE_TEXT if kind == "flicker" else PAUSE_TEXT,
+                keys=["space", settings.cancel_key]) == settings.cancel_key:
             result["block2_skipped"] = "Block 2 was not started (escape at the pause)."
             return finish()
+    elif job.get("continue_folder"):
+        block1_folder = ""                         # the stopped run's own Block 1 map
     else:
         from specvis.procedure.block2 import latest_block1
         block1_folder = job.get("block1_folder") or ""
@@ -225,6 +270,11 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
                               "run by hand.")
             block1_folder = str(found)
 
+    if kind == "flicker":
+        return run_flicker_blocks(job, backend, settings, calibration, block1_folder, test,
+                                  result, finish, refuse, block2_dir, rng, show_instructions,
+                                  monitor, blocks=(3,) if test == "block3" else (2,),
+                                  pause_first=False)
     from specvis.procedure.block2 import (results_text as block2_text, run_block2,
                                           write_outputs as write_block2)
     print(f"Block 2 on the Block 1 run {block1_folder}", flush=True)
@@ -240,8 +290,8 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
             return finish()
         return refuse(str(error))
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    folder2 = write_block2(outcome2,
-                           block2_dir / f"{b2.participant_id}_{outcome2.settings.eye}_{stamp}",
+    folder2 = write_block2(outcome2, unique_dir(
+                           block2_dir / f"{b2.participant_id}_{outcome2.settings.eye}_{stamp}"),
                            extra=dict(started_from=f"app, mode {test}"))
     print(f"saved {folder2}", flush=True)
     if report:
@@ -255,6 +305,92 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
                   block2_valid=not outcome2.aborted and outcome2.counts["trials"] > 0)
     finish()
     backend.show_screen(block2_text(outcome2) + "\n\nPress SPACE to go back to the app.")
+    return 0
+
+
+def flicker_from_job(job: dict, settings, calibration, block1_folder: str, setup: bool,
+                     block: int = 2):
+    """A flicker block's settings: the app's flicker choices plus what the app knows."""
+    from specvis.procedure.flicker import flicker_settings
+    mean, _ = background_for(settings, calibration)
+    fix = settings.fixation_monitoring
+    return flicker_settings(
+        job.get("flicker") or {}, block=block, participant_id=settings.participant_id,
+        eye=settings.eye,
+        screen_width_mm=settings.screen_width_mm, screen_height_mm=settings.screen_height_mm,
+        viewing_distance_mm=settings.viewing_distance_mm,
+        background_cd_m2=settings.background_cd_m2 if settings.background_cd_m2 > 0 else mean,
+        fixation_monitoring=fix if fix in (FIX_TRACKER, FIX_MOUSE) else FIX_NONE,
+        fixation_tolerance_deg=settings.fixation_tolerance_deg,
+        fixation_max_out_frac=settings.fixation_break_max_out_frac,
+        block1_folder=block1_folder, setup=setup)
+
+
+def flicker_dir(block2_dir: pathlib.Path, block: int) -> pathlib.Path:
+    """Block 2 saves in the Block 2 folder, Block 3 next to it in "block3"."""
+    return block2_dir if block == 2 else block2_dir.with_name("block3")
+
+
+def run_flicker_blocks(job, backend, settings, calibration, block1_folder, test, result,
+                       finish, refuse, block2_dir, rng, show_instructions, monitor,
+                       blocks=(2,), pause_first=False) -> int:
+    """Flicker Blocks 2 and/or 3, one after another. Each saves its own folder (with its
+    maps) as soon as it ends, also when stopped; a stop ends the session there."""
+    import dataclasses as dc
+    from specvis.procedure.flicker import continue_settings, results_text as flicker_text
+    from specvis.procedure.flicker import run_flicker, unique_dir, write_outputs as write_flicker
+    texts = []
+    done = "Block 1"
+    for i, block in enumerate(blocks):
+        resume_rows, continued = None, job.get("continue_folder") or ""
+        try:
+            if continued:
+                fs, resume_rows = continue_settings(continued)
+                block = fs.block
+                fs = dc.replace(fs, setup=test in ("block2", "block3"),
+                                fixation_monitoring=flicker_from_job(
+                                    job, settings, calibration, "", False).fixation_monitoring)
+                print(f"Continuing flicker Block {block} from {continued} "
+                      f"({len(resume_rows)} trials done)", flush=True)
+            else:
+                fs = flicker_from_job(job, settings, calibration, block1_folder,
+                                      setup=test in ("block2", "block3"), block=block)
+                print(f"Flicker Block {block} on the Block 1 run {block1_folder}", flush=True)
+        except SessionError as error:
+            return refuse(str(error))
+        key = f"block{block}"
+        if (pause_first or i > 0) and show_instructions and backend.show_screen(
+                flicker_pause_text(block, done),
+                keys=["space", settings.cancel_key]) == settings.cancel_key:
+            result[f"{key}_skipped"] = f"Block {block} was not started (escape at the pause)."
+            break
+        try:
+            outcome = run_flicker(fs, backend, calibration=calibration, rng=rng,
+                                  show_instructions=show_instructions, fixation_monitor=monitor,
+                                  resume_rows=resume_rows, continued_from=continued)
+        except SessionError as error:
+            if test in ("both", "all"):
+                result[f"{key}_error"] = str(error)
+                backend.show_screen(f"Block {block} could not run:\n\n{error}\n\nWhat was "
+                                    "done before is saved.\n\nPress SPACE.")
+                return finish()
+            return refuse(str(error))
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        folder = write_flicker(
+            outcome, unique_dir(flicker_dir(block2_dir, block)
+                                / f"{fs.participant_id}_{outcome.settings.eye}_{stamp}"),
+            extra=dict(started_from=f"app, mode {test}"))
+        print(f"saved {folder}", flush=True)
+        result.update({f"{key}_folder": str(folder), f"{key}_kind": "flicker",
+                       f"{key}_aborted": outcome.aborted,
+                       f"{key}_valid": not outcome.aborted and outcome.counts["trials"] > 0})
+        texts.append(flicker_text(outcome))
+        done = f"Block {block}"
+        if outcome.aborted:
+            break
+    finish()
+    backend.show_screen("\n\n".join(texts or ["Nothing was run."])
+                        + "\n\nPress SPACE to go back to the app.")
     return 0
 
 

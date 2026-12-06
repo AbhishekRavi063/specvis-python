@@ -545,9 +545,17 @@ require(all(abs(a - b) < 0.05 for k in area for a, b in zip(area[k], back[k]))
         f"{g['tilt_deg']:.1f} deg -> the same corners")
 
 print("6. feedback when the eye moves during a patch")
-s = PerimetrySettings(participant_id="FB", strategy=FULL_THRESHOLD, extent=H24_2_CENTRAL,
-                      screen_width_mm=302.0, viewing_distance_mm=334.0,
-                      fixation_monitoring=FIX_TRACKER)
+s0 = PerimetrySettings(participant_id="FB", strategy=FULL_THRESHOLD, extent=H24_2_CENTRAL,
+                       screen_width_mm=302.0, viewing_distance_mm=334.0,
+                       fixation_monitoring=FIX_TRACKER)
+obs = Observer(healthy, random.Random(4), width_mm=302.0, dist_mm=334.0)
+obs.open(W, H, 0.5)
+o = run_perimetry(s0, obs, rng=random.Random(4), show_instructions=False,
+                  fixation_monitor=ScriptedMonitor(lambda i: (6.0, 0.0) if i % 9 == 4 else (0, 0)))
+require(o.counts["fixation_breaks"] > 0 and not getattr(obs, "messages", [])
+        and o.counts.get("fixation_feedback") == o.counts["fixation_breaks"],
+        "default (6 Dec): eye movements turn the + red, but no text is shown")
+s = PerimetrySettings(**{**s0.__dict__, "fixation_messages": True})
 obs = Observer(healthy, random.Random(4), width_mm=302.0, dist_mm=334.0)
 obs.open(W, H, 0.5)
 o = run_perimetry(s, obs, rng=random.Random(4), show_instructions=False,
@@ -913,11 +921,11 @@ fb = [r for r in eo.trial_rows if str(r.get("note", "")).startswith(FIXATION_BRE
 # A patch answered while it was still up has no answer window to end, so not every
 # break ends one; every early end must be a break.
 require(0 < early_obs.ended <= eo.counts["fixation_breaks"] == len(fb)
-        == len(getattr(early_obs, "messages", []))
+        == eo.counts.get("fixation_feedback") and not getattr(early_obs, "messages", [])
         and all(p.zest.finished() for p in eo.points),
         f"an eye movement during the patch ends the answer window at once "
         f"({early_obs.ended} early ends of {len(fb)} breaks); every break is still logged "
-        "FIXATION_BREAK, warned and repeated")
+        "FIXATION_BREAK, warned with the red + (no text) and repeated")
 calm_obs, co = early_run(lambda i: (0.0, 0.0))
 require(calm_obs.ended == 0 and co.counts["fixation_breaks"] == 0,
         "the eye on the + -> the answer window is never cut short")

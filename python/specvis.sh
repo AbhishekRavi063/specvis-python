@@ -7,6 +7,7 @@
 #     python/specvis.sh run       settings dialog, a threshold session, the results map
 #     python/specvis.sh perimetry one eye of monocular perimetry, the visual-field map
 #     python/specvis.sh block2    Block 2 quick test (orientation x rate; see run_block2.py)
+#     python/specvis.sh flicker   Block 2 flicker perimetry (4-2 per spot x frequency; see run_flicker.py)
 #     python/specvis.sh build-table  normal table from the pilot perimetry sessions
 #     python/specvis.sh redraw-maps  redraw the grid and contour maps of saved sessions
 #     python/specvis.sh test      run every check in python/tests
@@ -59,6 +60,11 @@ case "${1:-}" in
         need_venv
         shift
         exec "$PY" "$HERE/run_block2.py" "$@"
+        ;;
+    flicker)
+        need_venv
+        shift
+        exec "$PY" "$HERE/run_flicker.py" "$@"
         ;;
     build-table)
         need_venv
@@ -137,7 +143,7 @@ case "${1:-}" in
         echo "Done. Try:  python/specvis.sh test"
         ;;
     *)
-        echo "usage: python/specvis.sh {app|app-simple|run|perimetry|block2|build-table|redraw-maps|compare-stimulus|test|display|calibrate|uniformity|flatfield|preflight|tracker-setup|tracker-bridge|tracker-display|setup}" >&2
+        echo "usage: python/specvis.sh {app|app-simple|run|perimetry|block2|flicker|build-table|redraw-maps|compare-stimulus|test|display|calibrate|uniformity|flatfield|preflight|tracker-setup|tracker-bridge|tracker-display|setup}" >&2
         exit 2
         ;;
 esac

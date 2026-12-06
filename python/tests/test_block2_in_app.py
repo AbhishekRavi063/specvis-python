@@ -355,6 +355,7 @@ with tempfile.TemporaryDirectory() as tmp:
             and not win.start_button.isEnabled(), "Block 2 only without a Block 1 run: refused")
 
     win.f_test.setCurrentText("Block 1 + Block 2")
+    win.block2_kind = "classic"                 # the old stripes test (flicker is the default)
     win.block2 = b2.app_settings(dict(forced_choice=True, awareness_rating=True))
     win._refresh()
     require("Test               Block 1 + Block 2 (forced choice, rating on, rates static / "

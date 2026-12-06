@@ -50,6 +50,7 @@ def _names(meta: Optional[dict]) -> Dict[str, str]:
         cut = 100 * float(s.get("weak_contrast", 0.2))
         names["seen"] = f"seen at {cut:.0f}% contrast or less"
         names["weak"] = f"needed more than {cut:.0f}% contrast"
+    names.update(meta.get("legend") or {})           # a test's own words (flicker Block 2)
     return names
 
 
@@ -335,7 +336,7 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
                                     facecolor=fill, edgecolor=edge, linewidth=1.2,
                                     hatch=hatch))
 
-    n_beyond = 0
+    n_beyond = n_natural = 0
     for r in rows:
         cat = r.get("category", "not_finished") or "not_finished"
         cx, cy = col[float(r["x_deg"])], row[float(r["y_deg"])]
@@ -362,6 +363,14 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
         ax.text(cx, cy + 0.11, big, ha="center", va="center", fontsize=12,
                 fontweight="bold", color=ink)
         ax.text(cx, cy - 0.22, small, ha="center", va="center", fontsize=8, color=ink)
+        if r.get("kind") == "blind spot":            # tested at the natural blind spot
+            n_natural += 1
+            ax.add_patch(FancyBboxPatch((cx - 0.48, cy - 0.48), 0.96, 0.96,
+                                        boxstyle="round,pad=0,rounding_size=0.1",
+                                        facecolor="none", edgecolor="#534AB7",
+                                        linewidth=1.6, linestyle="--"))
+            ax.text(cx, cy + 0.36, "blind spot", ha="center", va="center", fontsize=7,
+                    color="#534AB7")
     for x, y in dropped_points:
         cx, cy = col[float(x)], row[float(y)]
         box(cx, cy, "#FFFFFF", "#B4B2A9", hatch="///")
@@ -397,6 +406,9 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
     if dropped_points:
         handles.append(Patch(facecolor="white", edgecolor="#B4B2A9", hatch="///",
                              label="blind spot (not tested)"))
+    if n_natural:
+        handles.append(Patch(facecolor="none", edgecolor="#534AB7", linestyle="--",
+                             label="natural blind spot (tested)"))
     if n_beyond:
         handles.append(Patch(facecolor="#F1EFE8", edgecolor="#888780", hatch="\\\\",
                              label=f"{BEYOND_TEXT}: not seen at max, {healthy_limit(meta):g}° "

@@ -8,6 +8,7 @@ rem     python\specvis.bat build-table  normal table from the pilot sessions
 rem     python\specvis.bat redraw-maps  redraw the maps of saved sessions
 rem     python\specvis.bat compare-stimulus <run> <run> ...  compare runs made with different stripes
 rem     python\specvis.bat block2       Block 2 quick test (orientation x rate; see run_block2.py)
+rem     python\specvis.bat flicker      Block 2 flicker perimetry (4-2 per spot x frequency; see run_flicker.py)
 rem     python\specvis.bat test         every check in python\tests
 rem     python\specvis.bat calibrate    measure the screen with the ColorCAL
 rem     python\specvis.bat uniformity   screen evenness: one grey at 9 places, ring targets
@@ -35,6 +36,7 @@ if /I "%~1"=="app"         ( call :startbridge & "%PY%" "%HERE%run_app.py" & cal
 if /I "%~1"=="app-simple"  ( call :startbridge & "%PY%" "%HERE%run_app.py" --simple & call :stopbridge & exit /b )
 if /I "%~1"=="perimetry"   ( call :startbridge & "%PY%" "%HERE%run_perimetry.py" & call :stopbridge & exit /b )
 if /I "%~1"=="block2"      ( call :startbridge & "%PY%" "%HERE%run_block2.py" %2 %3 %4 %5 %6 %7 %8 %9 & call :stopbridge & exit /b )
+if /I "%~1"=="flicker"     ( call :startbridge & "%PY%" "%HERE%run_flicker.py" %2 %3 %4 %5 %6 %7 %8 %9 & call :stopbridge & exit /b )
 if /I "%~1"=="build-table" ( "%PY%" "%HERE%build_prior_table.py" %2 %3 %4 %5 & exit /b )
 if /I "%~1"=="redraw-maps" ( "%PY%" "%HERE%redraw_maps.py" %2 %3 %4 %5 & exit /b )
 if /I "%~1"=="compare-stimulus" ( "%PY%" "%HERE%tools\compare_stimulus.py" %2 %3 %4 %5 %6 %7 %8 %9 & exit /b )
@@ -45,7 +47,7 @@ if /I "%~1"=="flatfield"   ( "%PY%" "%HERE%tools\flatfield.py" %* & exit /b )
 if /I "%~1"=="preflight"   ( "%PY%" "%HERE%tools\preflight.py" %2 %3 %4 %5 %6 %7 %8 %9 & exit /b )
 if /I "%~1"=="display"     ( "%PY%" "%HERE%tools\measure_display.py" %2 %3 %4 %5 %6 %7 %8 %9 & exit /b )
 if /I "%~1"=="tracker-display" ( "%PY%" "%HERE%tools\tracker_display.py" %2 %3 %4 %5 %6 %7 %8 %9 & exit /b )
-echo usage: python\specvis.bat {setup^|app^|app-simple^|perimetry^|block2^|build-table^|redraw-maps^|compare-stimulus^|test^|display^|calibrate^|uniformity^|flatfield^|preflight^|tracker-setup^|tracker-bridge^|tracker-display}
+echo usage: python\specvis.bat {setup^|app^|app-simple^|perimetry^|block2^|flicker^|build-table^|redraw-maps^|compare-stimulus^|test^|display^|calibrate^|uniformity^|flatfield^|preflight^|tracker-setup^|tracker-bridge^|tracker-display}
 exit /b 2
 
 :trackersetup

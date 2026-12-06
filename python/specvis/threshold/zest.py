@@ -86,6 +86,26 @@ class ZestSettings:
     fast_blind_misses: int = 2        # misses at the maximum that confirm "blind"
     retest_min_trials: int = 3        # a reopened point: at least this many more, and
     retest_sd_stop: float = 0.15      # this strict, before it stops again
+    #: Forced choice (guess = 0.5): stop as "not seen at the maximum" once this much of
+    #: the posterior lies within ``boundary_margin`` of the top (0 = off). The quick blind
+    #: rule cannot do it there: a guess is right half the time, so a blind point is
+    #: "seen" by luck and the rule never fires.
+    ceiling_stop_prob: float = 0.0
+    #: Candidate thresholds also this far ABOVE the maximum contrast (log10; patches are
+    #: never stronger than the maximum). Forced choice needs it: a blind point answers at
+    #: chance even at the maximum, which only a threshold above the maximum explains --
+    #: without the room the estimate piles up just under the top and looks "seen".
+    beyond_top_log: float = 0.0
+    #: Forced choice: a point whose estimate is within ``extend_near_top_log`` of the
+    #: maximum when ``max_trials`` is reached gets up to this many more answers -- near
+    #: the top, "weak but seen" and "not seen" need more answers to tell apart (0 = off).
+    extend_near_top_trials: int = 0
+    extend_near_top_log: float = 0.3
+    #: Forced choice: the first this many patches at the maximum contrast. A seeing point
+    #: answers them right ~97 % of the time; a wrong answer there is strong evidence of
+    #: "not seen", which a search starting far below (Block 1's threshold) would otherwise
+    #: need many chance answers to collect (0 = off).
+    anchor_top_trials: int = 0
 
     def __post_init__(self) -> None:
         if not 0 < self.min_contrast < self.max_contrast <= 1:
@@ -95,7 +115,8 @@ class ZestSettings:
 
     @property
     def log_grid(self) -> np.ndarray:
-        lo, hi = math.log10(self.min_contrast), math.log10(self.max_contrast)
+        lo = math.log10(self.min_contrast)
+        hi = math.log10(self.max_contrast) + max(0.0, self.beyond_top_log)
         n = int(round((hi - lo) / self.step_log)) + 1
         return np.linspace(lo, hi, n)
 
@@ -147,6 +168,7 @@ class ZestLocationThreshold(LocationThreshold):
             s = ZestSettings(**{**s.__dict__, "min_contrast": renderable_floor})
         self.s = s
         self.grid = s.log_grid
+        self.top_log = math.log10(s.max_contrast)   # = grid[-1] unless beyond_top_log
         self.posterior = np.full(self.grid.size, 1.0 / self.grid.size)
         self._prior = self.posterior.copy()
         self.history: list = []           # (log contrast, seen) of every presentation
@@ -238,13 +260,13 @@ class ZestLocationThreshold(LocationThreshold):
     # -- LocationThreshold -------------------------------------------------------
 
     def next_level(self) -> float:
-        if self.probing:
+        if self.probing or self._trials < self.s.anchor_top_trials:
             log_c = math.log10(self.s.max_contrast)
         elif self._trials == 0 and self.prior_centre_log is None:
             log_c = math.log10(self.s.start_contrast)
         else:
             log_c = self.estimate_log
-        log_c = float(np.clip(log_c, self.grid[0], self.grid[-1]))
+        log_c = float(np.clip(log_c, self.grid[0], self.top_log))
         self._last_log = log_c
         return 10.0 ** log_c
 
@@ -264,6 +286,12 @@ class ZestLocationThreshold(LocationThreshold):
             self._floor_seen += 1
         self._last_log = None
 
+        if (self.s.ceiling_stop_prob > 0 and self._trials >= self.s.min_trials
+                and float(self.posterior[self.grid >= self.top_log - self.s.boundary_margin]
+                          .sum()) >= self.s.ceiling_stop_prob):
+            self._stop = Termination.CEILING_NOT_SEEN
+            return
+
         if self.probing:
             if seen:
                 self.probing = False            # not blind: normal search resumes
@@ -280,7 +308,9 @@ class ZestLocationThreshold(LocationThreshold):
             # Seen even at the faintest contrast the display can draw: no threshold
             # was bracketed. Specvis reports this as a valid threshold; we do not.
             self._stop = Termination.FLOOR_ALWAYS_SEEN
-        elif self._trials >= self.s.max_trials:
+        elif self._trials >= self.s.max_trials and not (
+                self._trials < self.s.max_trials + self.s.extend_near_top_trials
+                and self.estimate_log >= self.top_log - self.s.extend_near_top_log):
             self._stop = Termination.BUDGET_EXHAUSTED
         elif self.probing:
             pass
@@ -327,12 +357,16 @@ class ZestLocationThreshold(LocationThreshold):
             return Result.unusable(Termination.CEILING_NOT_SEEN, n,
                                    f"missed {self._top_misses}x at "
                                    f"{self.s.max_contrast:.2f} contrast")
+        if self._stop is Termination.CEILING_NOT_SEEN:
+            return Result.unusable(Termination.CEILING_NOT_SEEN, n,
+                                   "threshold at or above the maximum contrast "
+                                   f"(p = {self.s.ceiling_stop_prob:g})")
         if self._stop is Termination.FLOOR_ALWAYS_SEEN or not (self.ever_missed
                                                               or self.early_stop):
             return Result.unusable(Termination.FLOOR_ALWAYS_SEEN, n,
                                    f"never missed, down to {10 ** self.grid[0]:.4f} contrast")
         est, sd = self.estimate_log, self.posterior_sd
-        if est >= self.grid[-1] - self.s.boundary_margin:
+        if est >= self.top_log - self.s.boundary_margin:
             return Result.unusable(Termination.CEILING_NOT_SEEN, n,
                                    "estimate at the top of the range")
         if est <= self.grid[0] + self.s.boundary_margin:
@@ -344,7 +378,7 @@ class ZestLocationThreshold(LocationThreshold):
         if self.retested:
             note += "; retested (far from expected)"
         if self._stop is Termination.BUDGET_EXHAUSTED:
-            note += f"; stopped at {self.s.max_trials} trials, not converged"
+            note += f"; stopped at {n} trials, not converged"
         return Result(True, 10.0 ** est, self._stop, n, note)
 
     @property

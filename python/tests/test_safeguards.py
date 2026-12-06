@@ -148,10 +148,16 @@ class LateMonitor(FixationMonitor):
 
 obs = GazeObserver(healthy, random.Random(23))
 out, obs = session(healthy, 23, monitor=LateMonitor(), observer=obs,
-                   fixation_monitoring=FIX_TRACKER)
+                   fixation_monitoring=FIX_TRACKER, fixation_messages=True)
 require(out.counts.get("fixation_reminders", 0) >= 1 and
         any("look at the" in t.lower() for t in obs.screens),
-        "no fixation for 5 s -> a 'look at the +' reminder")
+        "fixation text on: no fixation for 5 s -> a 'look at the +' reminder")
+obs = GazeObserver(healthy, random.Random(23))
+out, obs = session(healthy, 23, monitor=LateMonitor(), observer=obs,
+                   fixation_monitoring=FIX_TRACKER)
+require(out.counts.get("fixation_reminders", 0) == 0
+        and not any("look at the" in t.lower() for t in obs.screens) and out.trial_rows,
+        "default (6 Dec): no reminder text, the + stays red and the test waits, then goes on")
 
 print("5. the mouse stand-in needs a display that reports the mouse")
 try:
