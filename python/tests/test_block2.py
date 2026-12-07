@@ -55,7 +55,7 @@ def fake_block1(folder: pathlib.Path, eye: str = "L") -> pathlib.Path:
                              valid=str(not blind), threshold_contrast="" if blind else c,
                              threshold_db="" if blind else round(-20 * math.log10(c), 2)))
             i += 1
-    with open(folder / "summary.csv", "w", newline="") as f:
+    with open(folder / "summary.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
@@ -63,7 +63,7 @@ def fake_block1(folder: pathlib.Path, eye: str = "L") -> pathlib.Path:
         blind_spot_grid_points_dropped=dropped,
         settings=dict(eye=eye, screen_width_mm=542.3, screen_height_mm=305.0,
                       viewing_distance_mm=570.0, background_cd_m2=10.0,
-                      diameter_degrees=2.0, spatial_frequency_cpd=4.0))))
+                      diameter_degrees=2.0, spatial_frequency_cpd=4.0))), encoding="utf-8")
     return folder
 
 
@@ -382,7 +382,7 @@ with tempfile.TemporaryDirectory() as tmp:
     from tools.block2_report import report
     rf = write_outputs(o, tmp / "rep")
     report(rf)
-    std = list(csv.DictReader(open(rf / "results_std.csv")))
+    std = list(csv.DictReader(open(rf / "results_std.csv", encoding="utf-8")))
     require((rf / "block2_greymap.png").exists() and (rf / "block2_accuracy.png").exists()
             and len(std) > 0 and "p_seen_vs_50" in std[0] and "d_prime" in std[0]
             and {"at threshold", "not seen in Block 1", "blind spot"} <= {r["places"] for r in std},

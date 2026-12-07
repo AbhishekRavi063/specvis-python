@@ -32,6 +32,119 @@ DROP_FACTOR = 1.5
 REFRESH_PROBE_FRAMES = 240
 
 
+#: Fonts tried in order for on-screen text (Windows, macOS, Linux); Pillow's own last.
+FONTS = ("arial.ttf", "Arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
+         "/Library/Fonts/Arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf")
+
+
+def _font(size_px: int):
+    from PIL import ImageFont
+
+    for name in FONTS:
+        try:
+            return ImageFont.truetype(name, size_px)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size_px)
+
+
+class ImageText:
+    """On-screen text drawn as a picture, not with PsychoPy's TextStim.
+
+    **Why.** Lab PC, 7 Dec 2026 (Intel UHD 630, 1920 x 1080 at 240 Hz, the 10 cd/m2
+    background of the lab scale): after a TextStim (or TextBox2) had been drawn ONCE, every
+    later frame of the window took about 5.7 ms instead of 4.17 -- for the rest of the
+    session. Block 1's 200 ms patch lasted ~280 ms after the instruction screen; after the
+    flicker practice's feedback 30 Hz ran at ~22 Hz and the 0.5 s patch lasted ~0.68 s. The
+    dropped-frame count (frames over 1.5 refreshes) did not see it. It did not happen with a
+    0.5 grey background, nor with the same text as an ImageStim, so all text here is
+    rendered with Pillow and shown as an ImageStim. tests/test_windows_safety.py fails if a
+    TextStim / TextBox2 comes back into this module or procedure/.
+
+    Takes the TextStim arguments this module uses (``text``, ``height`` in points,
+    ``color``, ``wrapWidth``, ``pos``, ``alignText``, ``anchorVert``); ``text``, ``pos``
+    and ``color`` can be changed later, as on a TextStim.
+    """
+
+    def __init__(self, win, text: str = "", height: float = 20.0, color="white",
+                 wrapWidth: Optional[float] = None, pos=(0.0, 0.0), alignText: str = "center",
+                 anchorVert: str = "center", scale: float = 1.0):
+        self.win, self.height, self.wrap = win, float(height), wrapWidth
+        self.align, self.anchor, self.scale = alignText, anchorVert, float(scale or 1.0)
+        self.pos = pos
+        self.color = color
+        self.text = str(text)
+        self._built = None
+        self._stim = None
+        self._size = (0.0, 0.0)
+        self._build()
+
+    def _lines(self, font, wrap_px: Optional[float]) -> List[str]:
+        out: List[str] = []
+        for para in self.text.split("\n"):
+            if not wrap_px or font.getlength(para) <= wrap_px:
+                out.append(para)
+                continue
+            line = ""
+            for word in para.split(" "):
+                trial = word if not line else line + " " + word
+                if line and font.getlength(trial) > wrap_px:
+                    out.append(line)
+                    line = word
+                else:
+                    line = trial
+            out.append(line)
+        return out
+
+    def _build(self) -> None:
+        from PIL import Image, ImageDraw
+        from psychopy import colors, visual
+
+        key = (str(self.text), str(self.color))
+        if key == self._built:
+            return
+        self._built = key
+        if not str(self.text).strip():
+            self._stim = None
+            return
+        size_px = max(6, int(round(self.height * self.scale)))
+        font = _font(size_px)
+        wrap_px = self.wrap * self.scale if self.wrap else None
+        lines = self._lines(font, wrap_px)
+        step = int(round(size_px * 1.25))
+        widths = [font.getlength(t) for t in lines]
+        width = int(np.ceil(max(widths + [1.0]))) + 4
+        height = step * len(lines) + 4
+        img = Image.new("L", (width, height), 0)
+        draw = ImageDraw.Draw(img)
+        for i, (t, tw) in enumerate(zip(lines, widths)):
+            x = 2 if self.align == "left" else (
+                width - 2 - tw if self.align == "right" else (width - tw) / 2.0)
+            draw.text((x, 2 + i * step), t, fill=255, font=font)
+        alpha = np.flipud(np.asarray(img, dtype=float) / 255.0) * 2.0 - 1.0
+        rgb = np.asarray(colors.Color(self.color).rgb, dtype=float)[:3]
+        image = np.ones((height, width, 3)) * rgb
+        self._size = (width / self.scale, height / self.scale)
+        self._stim = visual.ImageStim(self.win, image=image, mask=alpha, units="pix",
+                                      size=self._size, interpolate=False)
+
+    def draw(self) -> None:
+        self._build()
+        if self._stim is None:
+            return
+        x, y = self.pos
+        if self.anchor == "top":
+            y -= self._size[1] / 2.0
+        elif self.anchor == "bottom":
+            y += self._size[1] / 2.0
+        # Whole pixels, so the letters stay sharp (interpolate=False).
+        w, h = self._size[0] * self.scale, self._size[1] * self.scale
+        x = (round(x * self.scale - w / 2.0) + w / 2.0) / self.scale
+        y = (round(y * self.scale - h / 2.0) + h / 2.0) / self.scale
+        self._stim.pos = (x, y)
+        self._stim.draw()
+
+
 def count_dropped(intervals_ms: Sequence[float], refresh_hz: float) -> int:
     """Frames that took longer than 1.5 refreshes.
 
@@ -506,10 +619,10 @@ class PsychoPyBackend(StimulusBackend):
         # SPACE / ESC reach it.
         cache = getattr(self, "_status_cache", None)
         if cache is None or cache["win"] is not win:
-            cache = self._status_cache = dict(win=win, circles=[], labels=[], text=visual.TextStim(
-                win, text="", units="pix", height=line_height, color="white",
+            cache = self._status_cache = dict(win=win, circles=[], labels=[], text=ImageText(
+                win, text="", height=line_height, color="white",
                 wrapWidth=w * 0.85, alignText="center", pos=(0, h * 0.5 - line_height),
-                anchorVert="top"))
+                anchorVert="top", scale=self._scale))
             try:
                 win.winHandle.activate()
             except Exception:                           # noqa: BLE001 -- focus is best effort
@@ -520,8 +633,8 @@ class PsychoPyBackend(StimulusBackend):
         while len(cache["circles"]) < len(marks):
             cache["circles"].append(visual.Circle(win, radius=10, units="pix", fillColor=None,
                                                   lineWidth=3))
-            cache["labels"].append(visual.TextStim(win, text="", units="pix",
-                                                   height=line_height * 0.8))
+            cache["labels"].append(ImageText(win, text="", height=line_height * 0.8,
+                                             scale=self._scale))
         for mark, circle, label in zip(marks, cache["circles"], cache["labels"]):
             pos = self._to_units(mark.centre_px)
             circle.radius = mark.radius_px / self._scale
@@ -563,8 +676,8 @@ class PsychoPyBackend(StimulusBackend):
 
         win = self._require_window()
         h = win.size[1] / self._scale
-        message = visual.TextStim(win, text=text, units="pix", height=h * 0.03,
-                                  color="white", pos=(0, h * 0.12), wrapWidth=h)
+        message = ImageText(win, text=text, height=h * 0.03, color="white",
+                            pos=(0, h * 0.12), wrapWidth=h, scale=self._scale)
         refresh = self._measured_refresh if self._measured_refresh == self._measured_refresh \
             else 60.0
         flat = self._flat_field_on()
@@ -591,11 +704,11 @@ class PsychoPyBackend(StimulusBackend):
         w, h = win.size[0] / self._scale, win.size[1] / self._scale   # points
         line_height = h * 0.024
         has_marks = bool(marks)
-        message = visual.TextStim(
-            win, text=text, units="pix", height=line_height * (0.75 if has_marks else 1.0), color="white",
+        message = ImageText(
+            win, text=text, height=line_height * (0.75 if has_marks else 1.0), color="white",
             wrapWidth=w * 0.8, alignText="center",
             pos=(0, h * 0.5 - line_height * 0.6) if has_marks else (0, 0),
-            anchorVert="top" if has_marks else "center")
+            anchorVert="top" if has_marks else "center", scale=self._scale)
         drawables = [message]
         for mark in marks:
             pos = self._to_units(mark.centre_px)
@@ -603,11 +716,10 @@ class PsychoPyBackend(StimulusBackend):
             drawables.append(visual.Circle(win, radius=radius, pos=pos, units="pix",
                                            lineColor=mark.colour, fillColor=None,
                                            lineWidth=3))
-            drawables.append(visual.TextStim(win, text=mark.label, units="pix",
-                                             height=line_height * 0.85, color=mark.colour,
-                                             pos=(pos[0], pos[1] - radius
-                                                  - line_height * 1.6),
-                                             wrapWidth=w * 0.3))
+            drawables.append(ImageText(win, text=mark.label, height=line_height * 0.85,
+                                       color=mark.colour,
+                                       pos=(pos[0], pos[1] - radius - line_height * 1.6),
+                                       wrapWidth=w * 0.3, scale=self._scale))
         if self._flat_field_on():
             self._dirty = "all"
             self._restore()

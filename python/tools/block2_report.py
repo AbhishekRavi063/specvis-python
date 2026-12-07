@@ -50,8 +50,8 @@ def _num(x):
 
 
 def load(folder: pathlib.Path, min_rt_ms: float, all_trials: bool):
-    meta = json.loads((folder / "session.json").read_text())
-    with open(folder / "trials.csv", newline="") as f:
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    with open(folder / "trials.csv", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     kept, dropped = [], dict(anticipation=0, fixation=0, no_answer=0)
     for r in rows:
@@ -198,13 +198,13 @@ def report(folder, min_rt_ms: float = 250.0, all_trials: bool = False) -> pathli
     folder = pathlib.Path(folder)
     meta, kept, dropped, labels = load(folder, min_rt_ms, all_trials)
     rows = table(kept, labels)
-    with open(folder / "results_std.csv", "w", newline="") as f:
+    with open(folder / "results_std.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
     (folder / "results_std_rules.json").write_text(json.dumps(dict(
         min_rt_ms=min_rt_ms, trials_used="all" if all_trials else "eye on the + only",
-        trials_kept=len(kept), left_out=dropped), indent=2))
+        trials_kept=len(kept), left_out=dropped), indent=2), encoding="utf-8")
     greymap(kept, labels, meta, folder / "block2_greymap.png")
     accuracy(rows, labels, meta, folder / "block2_accuracy.png")
     return folder
@@ -219,9 +219,9 @@ def main() -> int:
                     help="use every trial, also those with the eye off the +")
     args = ap.parse_args()
     folder = report(args.folder, args.min_rt_ms, args.all)
-    rules = json.loads((folder / "results_std_rules.json").read_text())
+    rules = json.loads((folder / "results_std_rules.json").read_text(encoding="utf-8"))
     print(f"{rules['trials_kept']} trials used; left out: {rules['left_out']}")
-    with open(folder / "results_std.csv", newline="") as f:
+    with open(folder / "results_std.csv", newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             print(f"{r['condition']:16s} {r['places']:22s} seen {r['seen']}/{r['shown']}"
                   f"  right {r['right_pct_of_seen']}% of seen (p {r['p_seen_vs_50']})")

@@ -30,7 +30,7 @@ REFERENCE = pathlib.Path(__file__).with_name("java_bisection_reference.csv")
 
 
 def load():
-    with REFERENCE.open() as handle:
+    with REFERENCE.open(encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             yield (
                 int(row["vector_len"]),

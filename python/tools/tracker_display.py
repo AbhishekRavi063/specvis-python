@@ -114,7 +114,7 @@ def main() -> int:
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     backup = BACKUP_DIR / time.strftime("display_area_before_%Y%m%d_%H%M%S.json")
     backup.write_text(json.dumps({k: now[k] for k in ("top_left", "top_right", "bottom_left",
-                                                       "width_mm", "height_mm")}, indent=2))
+                                                       "width_mm", "height_mm")}, indent=2), encoding="utf-8")
     done = ask("set_display_area", args.port, **new)
     print(f"\nSet (the old setting is saved in {backup}):")
     print(describe(done))

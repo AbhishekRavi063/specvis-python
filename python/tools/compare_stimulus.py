@@ -113,7 +113,7 @@ def compare(folders, out_root: pathlib.Path = DOCS) -> pathlib.Path:
                      f"{r['minutes']:.1f} min)", fontsize=13)
     fig.savefig(out / "compare_maps.png", dpi=110, bbox_inches="tight", facecolor="white")
     plt.close(fig)
-    (out / "summary.txt").write_text(summary_text(runs))
+    (out / "summary.txt").write_text(summary_text(runs), encoding="utf-8")
     return out
 
 
@@ -122,7 +122,7 @@ def main(argv) -> int:
         print(__doc__)
         return 2
     out = compare(argv)
-    print((out / "summary.txt").read_text())
+    print((out / "summary.txt").read_text(encoding="utf-8"))
     print(f"Written to {out}")
     return 0
 

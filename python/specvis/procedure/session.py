@@ -396,7 +396,7 @@ def write_outputs(outcome: SessionOutcome, directory: pathlib.Path) -> pathlib.P
     outcome.gabor_log.write_to(directory)
 
     rows = summary_rows(outcome)
-    with (directory / "summary.csv").open("w", newline="") as f:
+    with (directory / "summary.csv").open("w", newline="", encoding="utf-8") as f:
         f.write(",".join(rows[0].keys()) + "\n")
         for r in rows:
             f.write(",".join('"%s"' % str(v).replace('"', "'") if "," in str(v) else str(v)
@@ -419,7 +419,7 @@ def write_outputs(outcome: SessionOutcome, directory: pathlib.Path) -> pathlib.P
         luminance_calibrated=outcome.calibrated,
         settings=dataclasses.asdict(outcome.settings),
     )
-    (directory / "session.json").write_text(json.dumps(meta, indent=2) + "\n")
+    (directory / "session.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return directory
 
 

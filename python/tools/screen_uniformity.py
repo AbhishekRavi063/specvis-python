@@ -144,14 +144,14 @@ def report(readings, fx, fy, w_mm, h_mm, log=print):
 
 def write_outputs(stem: pathlib.Path, rows, info: dict) -> None:
     stem.parent.mkdir(parents=True, exist_ok=True)
-    with open(f"{stem}.csv", "w", newline="") as f:
+    with open(f"{stem}.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["place", "x_frac", "y_frac", "cd_m2", "min", "max", "sd", "pct_vs_centre"])
         for r in rows:
             w.writerow([r["place"], r["x_frac"], r["y_frac"], round(r["cd_m2"], 4),
                         round(r["min"], 4), round(r["max"], 4), round(r["sd"], 4),
                         round(r["pct_vs_centre"], 2)])
-    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n")
+    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
 
 def grid_spots_mm(grid: str, distance_mm: float, eye: str):
@@ -245,7 +245,7 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
         if readings:
             info["readings"] = readings
             stem.parent.mkdir(parents=True, exist_ok=True)
-            pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n")
+            pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
             log(f"Stopped before the centre was measured; readings saved in {stem}_summary.json")
         else:
             log("Stopped; nothing measured.")

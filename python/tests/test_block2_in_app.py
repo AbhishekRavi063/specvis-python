@@ -30,7 +30,7 @@ from specvis.stimulus.backend import NullBackend  # noqa: E402
 
 ok = True
 PRESETS = HERE / "presets"
-PRESET4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text())
+PRESET4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
 
 
 def require(condition, what: str) -> None:
@@ -172,7 +172,7 @@ def run(job, tmp: pathlib.Path, person=None, monitor=None, name="job"):
         job, person, path, perimetry_dir=tmp / "perimetry", block2_dir=tmp / "block2",
         blind_spots=store.BlindSpotStore(tmp / "blind_spots.json"), rng=random.Random(3),
         show_instructions=True, monitor=monitor, report=True)
-    return code, json.loads(path.read_text()), person
+    return code, json.loads(path.read_text(encoding="utf-8")), person
 
 
 QUICK = dict(phases=[[0.0], [20.0]], repeats=1, catch_fraction=0.1)
@@ -210,8 +210,8 @@ with tempfile.TemporaryDirectory() as tmp:
     require(len(enters) == 1, f"the tracker was calibrated once ({len(enters)})")
     require(ct.begins == 2, "one tracker object for both blocks (started per block)")
     f1, f2 = pathlib.Path(res["folder"]), pathlib.Path(res["block2_folder"])
-    m1 = json.loads((f1 / "session.json").read_text())
-    m2 = json.loads((f2 / "session.json").read_text())
+    m1 = json.loads((f1 / "session.json").read_text(encoding="utf-8"))
+    m2 = json.loads((f2 / "session.json").read_text(encoding="utf-8"))
     require(m2["block1_folder"] == str(f1) and m2["settings"]["block1_folder"] == str(f1),
             "Block 2 used the folder Block 1 just wrote")
     require(m2["started_from"] == "app, mode both" and m2["settings"]["setup"] is False,
@@ -251,32 +251,32 @@ with tempfile.TemporaryDirectory() as tmp:
     require(code == 0 and res.get("folder") and "block2_folder" not in res
             and "did not start" in res.get("block2_skipped", ""),
             "Block 2 does not start; Block 1's result is saved")
-    require(json.loads((pathlib.Path(res["folder"]) / "session.json").read_text())["aborted"],
+    require(json.loads((pathlib.Path(res["folder"]) / "session.json").read_text(encoding="utf-8"))["aborted"],
             "the saved Block 1 says stopped early")
 
     print("5. Escape during Block 2")
     code, res, p = run(job_for("both", tracker=False, block2=QUICK), tmp,
                        person=Person(escape_after=10), name="esc2")
     f2 = pathlib.Path(res["block2_folder"])
-    rows = (f2 / "trials.csv").read_text().strip().splitlines()
+    rows = (f2 / "trials.csv").read_text(encoding="utf-8").strip().splitlines()
     require(res.get("valid") and res["block2_aborted"] and not res["block2_valid"]
             and 5 <= len(rows) - 1 < 40,
             f"partial Block 2 saved ({len(rows) - 1} trials), marked stopped")
-    m1 = json.loads((pathlib.Path(res["folder"]) / "session.json").read_text())
+    m1 = json.loads((pathlib.Path(res["folder"]) / "session.json").read_text(encoding="utf-8"))
     require(m1["session_valid"] and not m1["aborted"]
             and (pathlib.Path(res["folder"]) / "summary.csv").exists(),
             "Block 1 untouched and saved")
 
     print("6. Block 2 only on the latest finished run, and on a chosen one")
     code, res, p = run(job_for("block2", tracker=False, block2=QUICK), tmp, name="only")
-    m = json.loads((pathlib.Path(res["block2_folder"]) / "session.json").read_text())
+    m = json.loads((pathlib.Path(res["block2_folder"]) / "session.json").read_text(encoding="utf-8"))
     latest = b2.latest_block1("TEST", "R", tmp / "perimetry")
     require(code == 0 and "folder" not in res and m["block1_folder"] == str(latest)
             and m["started_from"] == "app, mode block2",
             f"Block 2 only uses the latest finished Block 1 run ({latest.name})")
     code, res, p = run(job_for("block2", tracker=False, block2=QUICK,
                                block1_folder=str(folder1)), tmp, name="chosen")
-    m = json.loads((pathlib.Path(res["block2_folder"]) / "session.json").read_text())
+    m = json.loads((pathlib.Path(res["block2_folder"]) / "session.json").read_text(encoding="utf-8"))
     require(m["block1_folder"] == str(folder1), "a Block 1 run chosen by hand is used")
 
     print("7. validation")

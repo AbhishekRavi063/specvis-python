@@ -143,7 +143,7 @@ require(loaded.spatial_frequency_cpd == 4.0 and not hasattr(loaded, "blind_spot_
         "settings / specvis_last.json with blind_spot_map_cpd load (the key is ignored)")
 with tempfile.TemporaryDirectory() as d:
     f = pathlib.Path(d) / "old.json"
-    f.write_text(json.dumps(dict(name="old", settings=old)))
+    f.write_text(json.dumps(dict(name="old", settings=old)), encoding="utf-8")
     preset = store.load_settings_file(f)
     require(settings_from_dict(preset.settings).blind_spot_map_contrast == 0.99,
             "an old preset with them loads")
@@ -189,7 +189,7 @@ main_msgs = [e for e in person.events[first_test:] if e.startswith("message: ")]
 require(not main_msgs, "no feedback after the practice")
 require(PerimetrySettings().practice_trials == 8, "8 by default")
 presets = sorted(PRESETS.glob("[1-6]_*.json"))
-require(all(json.loads(f.read_text())["settings"]["practice_trials"] == 8 for f in presets),
+require(all(json.loads(f.read_text(encoding="utf-8"))["settings"]["practice_trials"] == 8 for f in presets),
         "presets 1-6 set 8")
 
 print("B2. the practice changes nothing in the test's results")
@@ -308,17 +308,17 @@ require(out.contrast_range == run(**ALL_PARTS)[0].contrast_range,
         "the dB range does not depend on the frequency (the screen and background set it)")
 with tempfile.TemporaryDirectory() as d:
     folder = write_outputs(out, pathlib.Path(d) / "two")
-    meta = json.loads((folder / "session.json").read_text())
-    with (folder / "summary.csv").open() as f:
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    with (folder / "summary.csv").open(encoding="utf-8") as f:
         row = next(csv.DictReader(f))
     require(meta["stimulus"] == "2° · 2 c/°" and row["stimulus"] == "2° · 2 c/°"
             and "2° · 2 c/°" in maps._title(meta)[1],
             "session.json, summary.csv and the map title name the stimulus")
 
 print("C2. presets 1-5 unchanged (4 c/deg); preset 6 only differs in frequency")
-p4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text())
-p6 = json.loads((PRESETS / "6_lab_eye_tracker_24-2_30pts_57cm_2cpd.json").read_text())
-require(all(settings_from_dict(json.loads(f.read_text())["settings"]).spatial_frequency_cpd
+p4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
+p6 = json.loads((PRESETS / "6_lab_eye_tracker_24-2_30pts_57cm_2cpd.json").read_text(encoding="utf-8"))
+require(all(settings_from_dict(json.loads(f.read_text(encoding="utf-8"))["settings"]).spatial_frequency_cpd
             == 4.0 for f in sorted(PRESETS.glob("[1-5]_*.json"))), "presets 1-5: 4 c/deg")
 diff = {k for k in set(p4["settings"]) | set(p6["settings"])
         if p4["settings"].get(k) != p6["settings"].get(k)}
@@ -402,7 +402,7 @@ with tempfile.TemporaryDirectory() as d:
     print("C6. compare-stimulus")
     import compare_stimulus  # noqa: E402
     out_dir = compare_stimulus.compare([f4, f2], out_root=d / "docs")
-    text = (out_dir / "summary.txt").read_text()
+    text = (out_dir / "summary.txt").read_text(encoding="utf-8")
     expect = {}
     for r in rows4:
         ring = max(abs(float(r["x_deg"])), abs(float(r["y_deg"])))

@@ -171,7 +171,7 @@ with tempfile.TemporaryDirectory() as tmp:
     files = []
     for k, shift in enumerate((0.0, 1.0, -1.0, 30.0)):        # the 4th: one bad run
         f = tmp / f"u{k}.csv"
-        with open(f, "w", newline="") as fh:
+        with open(f, "w", newline="", encoding="utf-8") as fh:
             wr = csv.writer(fh)
             wr.writerow(["place", "x_frac", "y_frac", "cd_m2", "min", "max", "sd",
                          "pct_vs_centre"])

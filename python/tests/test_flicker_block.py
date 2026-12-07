@@ -33,7 +33,7 @@ from specvis.stimulus.backend import NullBackend  # noqa: E402
 
 ok = True
 PRESETS = HERE / "presets"
-PRESET4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text())
+PRESET4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
 
 
 def require(condition, what: str) -> None:
@@ -119,11 +119,11 @@ def run(job, tmp: pathlib.Path, person=None, name="job"):
         job, person, path, perimetry_dir=tmp / "perimetry", block2_dir=tmp / "block2",
         blind_spots=store.BlindSpotStore(tmp / "blind_spots.json"), rng=random.Random(5),
         show_instructions=True, monitor=None, report=True)
-    return code, json.loads(path.read_text()), person
+    return code, json.loads(path.read_text(encoding="utf-8")), person
 
 
 def read_csv(path):
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
@@ -196,11 +196,19 @@ with tempfile.TemporaryDirectory() as tmp:
     require(code == 0 and res.get("valid") and res.get("block2_valid")
             and res.get("block2_kind") == "flicker", f"both blocks ran: {res}")
     f1, f2 = pathlib.Path(res["folder"]), pathlib.Path(res["block2_folder"])
-    m2 = json.loads((f2 / "session.json").read_text())
+    m2 = json.loads((f2 / "session.json").read_text(encoding="utf-8"))
     require(m2["kind"] == "flicker" and m2["settings"]["frequencies"] == [30.0, 40.0]
             and m2["settings"]["flicker"] == fl.ON_OFF and m2["flicker_block"] == 2,
             "session.json: kind and settings")
     require(m2["block1_folder"] == str(f1), "used the Block 1 run just written")
+    t2 = read_csv(f2 / "trials.csv")
+    patch = [r for r in t2 if r["place"] != fl.CATCH]
+    require(patch and all(r["median_frame_ms"] and r["shown_ms"] and r["late_frames"] == "0"
+                          and r["real_hz"] for r in patch)
+            and m2["frame_timing"]["slow"] is False
+            and m2["frame_timing"]["patches"] == len(patch),
+            "trials.csv: frame time, time on screen, late frames and real Hz per patch; "
+            "session.json: frame_timing, not slow")
     require(all((f2 / x).exists() for x in ("trials.csv", "summary.csv", "overall.csv",
                                              "map_30Hz.png", "map_40Hz.png", "maps_all.png")),
             "trials, summary, overall and one map per frequency")
@@ -262,7 +270,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "left half: every staircase ends 'not seen at max'")
     require(right and sum(r["category"] == "seen" for r in right) >= 0.9 * len(right),
             "right half: thresholds found")
-    require(json.loads((f3 / "session.json").read_text())["settings"]["flicker"]
+    require(json.loads((f3 / "session.json").read_text(encoding="utf-8"))["settings"]["flicker"]
             == fl.REVERSAL, "reversal stored")
 
     print("4. wrong answers count as not seen")
@@ -316,7 +324,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     print("5. an old job without block2_kind still runs the stripes test")
     code, res, _ = run(job_for("block2", block1_folder=str(f1), kind=None), tmp, name="old")
-    meta = json.loads((pathlib.Path(res["block2_folder"]) / "session.json").read_text())
+    meta = json.loads((pathlib.Path(res["block2_folder"]) / "session.json").read_text(encoding="utf-8"))
     require(code == 0 and res.get("block2_kind", "classic") != "flicker"
             and meta.get("kind") != "flicker" and "phases" in meta["settings"],
             "classic Block 2 by default for old jobs")
@@ -326,7 +334,7 @@ with tempfile.TemporaryDirectory() as tmp:
     require(code == 0 and res.get("valid") and res.get("block2_valid") and res.get("block3_valid"),
             f"all three blocks ran: {sorted(res)}")
     f3b = pathlib.Path(res["block3_folder"])
-    m3 = json.loads((f3b / "session.json").read_text())
+    m3 = json.loads((f3b / "session.json").read_text(encoding="utf-8"))
     require(f3b.parent.name == "block3" and m3["flicker_block"] == 3
             and m3["settings"]["frequencies"] == [10.0, 20.0]
             and (f3b / "map_10Hz.png").exists() and (f3b / "map_20Hz.png").exists(),
@@ -339,7 +347,7 @@ with tempfile.TemporaryDirectory() as tmp:
     code, res, p = run(job_for("all", flicker=QUICK), tmp, person=Person(escape_after=25),
                        name="stop")
     stopped = pathlib.Path(res["block2_folder"])
-    ms = json.loads((stopped / "session.json").read_text())
+    ms = json.loads((stopped / "session.json").read_text(encoding="utf-8"))
     ss = read_csv(stopped / "summary.csv")
     require(code == 0 and res.get("block2_aborted") and ms["aborted"]
             and "block3_folder" not in res, "Block 2 stopped; Block 3 did not run")
@@ -354,7 +362,7 @@ with tempfile.TemporaryDirectory() as tmp:
     code, res, p = run(job_for("block2", continue_folder=str(stopped),
                                flicker=dict(QUICK, frequencies=[6.0])), tmp, name="cont")
     done = pathlib.Path(res["block2_folder"])
-    mc = json.loads((done / "session.json").read_text())
+    mc = json.loads((done / "session.json").read_text(encoding="utf-8"))
     tc = read_csv(done / "trials.csv")
     sc = read_csv(done / "summary.csv")
     require(code == 0 and done != stopped and not mc["aborted"]
@@ -439,6 +447,13 @@ with tempfile.TemporaryDirectory() as tmp:
             "38 Hz warned about (shown as the nearest)")
     dlg.freqs.setText("abc")
     require(not dlg.ok_button.isEnabled(), "a non-number blocks OK")
+    states = {}
+    for m in fl.METHODS:
+        dlg.method.setCurrentText(m)
+        states[m] = dlg.start_b1.isEnabled()
+    require(states == {fl.UPDOWN_FC: False, fl.ZEST_FC: True, fl.STAIRCASE_42: True},
+            f"'Start at the Block 1 threshold' greyed out only for 2-down-1-up: {states}")
+    dlg.method.setCurrentText(fl.UPDOWN_FC)
     dlg.freqs.setText("10, 20")
     win.flicker = fl.app_settings(dlg.values())
 

@@ -551,7 +551,7 @@ def export_map_data(summary_rows: Sequence[dict], path: pathlib.Path,
     """The per-point dB values and the interpolated mesh, as CSV (Specvis: Export data)."""
     points = point_values(summary_rows)
     path = pathlib.Path(path)
-    with path.open("w", newline="") as f:
+    with path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["# points: x_deg, y_deg, contrast_db, category"])
         w.writerow(["x_deg", "y_deg", "contrast_db", "category"])
@@ -574,10 +574,10 @@ def read_session(folder: pathlib.Path) -> Tuple[List[Dict[str, str]], dict]:
     folder = pathlib.Path(folder)
     rows: List[Dict[str, str]] = []
     if (folder / "summary.csv").exists():
-        with (folder / "summary.csv").open() as f:
+        with (folder / "summary.csv").open(encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
     try:
-        meta = json.loads((folder / "session.json").read_text())
+        meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         meta = {}
     return rows, meta

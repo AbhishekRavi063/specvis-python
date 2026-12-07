@@ -190,7 +190,7 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
     result: dict = {"test": test}
 
     def finish(code: int = 0) -> int:
-        result_path.write_text(json.dumps(result))
+        result_path.write_text(json.dumps(result), encoding="utf-8")
         return code
 
     def refuse(problem: str) -> int:
@@ -397,6 +397,7 @@ def run_flicker_blocks(job, backend, settings, calibration, block1_folder, test,
 def run_check(job: dict) -> int:
     """A box that must measure exactly 10 cm, and the field the settings imply."""
     from psychopy import event, visual
+    from specvis.stimulus.psychopy_backend import ImageText
     from specvis.stimulus.psychopy_backend import PsychoPyBackend
 
     settings = settings_from_dict(job["settings"])
@@ -420,9 +421,8 @@ def run_check(job: dict) -> int:
                 f"{backend.refresh_hz:.1f} Hz -> covers +/-{hx:.1f} x +/-{hy:.1f} deg.\n"
                 + ("The grid FITS." if not problem else "The grid DOES NOT FIT: " + problem)
                 + "\n\nPress SPACE to close.")
-        visual.TextStim(win, text=text, units="pix", height=h_px / scale * 0.022,
-                        wrapWidth=w_px / scale * 0.85, color="white",
-                        pos=(0, h_px / scale * 0.3)).draw()
+        ImageText(win, text=text, height=h_px / scale * 0.022, wrapWidth=w_px / scale * 0.85,
+                  color="white", pos=(0, h_px / scale * 0.3), scale=scale).draw()
         backend.draw_fixation((w_px / 2.0, h_px / 2.0), 30.0)
         win.flip()
         event.waitKeys(keyList=["space", "escape"])
@@ -438,7 +438,7 @@ def main(argv) -> int:
         print(__doc__)
         return 2
     job_path = pathlib.Path(argv[1])
-    job = json.loads(job_path.read_text())
+    job = json.loads(job_path.read_text(encoding="utf-8"))
     if argv[0] == "check":
         return run_check(job)
     return run_test(job, job_path.with_suffix(".result.json"))
