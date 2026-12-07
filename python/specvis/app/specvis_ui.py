@@ -1781,6 +1781,11 @@ class SpecvisWindow(QMainWindow):
                           "specvis.sh flatfield). Off unless chosen. Needs a measured scale.")
         self.f_flat_field = _fixed(_readonly(), 330, 40)
         v.addLayout(_row([_lab("Flat-field map", 250, 40, 20), choose, self.f_flat_field]))
+        measure = _fixed(_button("Measure screen (photometer)...", self.screen_measure),
+                         330, 40)
+        measure.setToolTip("Luminance scale, screen evenness 3 times (averaged), the "
+                           "flat-field map and its check, with the ColorCAL")
+        v.addLayout(_row([_lab("", 250, 40, 20), measure]))
         v.addStretch(1)
         return page
 
@@ -1827,6 +1832,34 @@ class SpecvisWindow(QMainWindow):
             i = items.index(item)
             self.flat_field_id = maps[i - 1].id if i else None
             self._refresh()
+
+    def screen_measure(self) -> None:
+        """The photometer steps (app/screen_measure.py): scale, evenness x3, map, check."""
+        from .screen_measure import ScreenMeasureDialog
+
+        def scale_name() -> Optional[str]:
+            s = self.current_scale()
+            if s is None or len(s.table) != 101:          # not ColorCAL-measured
+                newest = self._newest_measured_scale()
+                s = self.scales.get(newest) if newest else None
+            return s.name if s else None
+
+        def on_scale() -> None:
+            self.scales = store.ScaleStore(self.scales.path)
+            self.scale_id = self._newest_measured_scale()
+            self._refresh()
+
+        def on_map(mid: str) -> None:
+            self.flat_maps = FlatFieldStore(self.flat_maps.path)
+            self.flat_field_id = mid
+            self._refresh()
+
+        d = ScreenMeasureDialog(self, self.f_screen.currentIndex(),
+                                self.settings.background_cd_m2 or 10.0,
+                                self.settings.screen_width_mm,
+                                getattr(self.settings, "screen_height_mm", None) or None,
+                                scale_name, on_scale, on_map, fmaps=self.flat_maps)
+        d.exec()
 
     def current_scale(self) -> Optional[store.LuminanceScale]:
         return self.scales.get(self.scale_id) if self.scale_id else None

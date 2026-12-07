@@ -167,9 +167,12 @@ class FlatFieldStore:
         tmp.replace(self.path)
 
 
-def places_from_csvs(paths: Sequence[pathlib.Path]) -> tuple:
+def places_from_csvs(paths: Sequence[pathlib.Path], how: str = "median") -> tuple:
     """Places from one or more uniformity CSVs (place, x_frac, y_frac, pct_vs_centre):
-    the median per place over the files. Returns (places, notes)."""
+    the median (or, ``how="mean"``, the average) per place over the files; each place
+    also keeps every file's value (``rounds``) and their spread. Returns (places, notes)."""
+    if how not in ("median", "mean"):
+        raise ValueError("how must be 'median' or 'mean'")
     import csv
     import statistics
     per: Dict[str, dict] = {}
@@ -186,8 +189,11 @@ def places_from_csvs(paths: Sequence[pathlib.Path]) -> tuple:
         d = per[place]
         if len(d["pct"]) != len(paths):
             notes.append(f"{place}: in {len(d['pct'])} of {len(paths)} files")
+        mid = statistics.median(d["pct"]) if how == "median" else statistics.fmean(d["pct"])
         places.append(dict(place=place, x_frac=round(d["x"], 4), y_frac=round(d["y"], 4),
-                           pct=round(statistics.median(d["pct"]), 3), n=len(d["pct"])))
+                           pct=round(mid, 3), n=len(d["pct"]),
+                           rounds=[round(v, 3) for v in d["pct"]],
+                           spread=round(max(d["pct"]) - min(d["pct"]), 3)))
     if "centre" not in per:
         raise ValueError("the CSVs have no centre")
     return places, notes
