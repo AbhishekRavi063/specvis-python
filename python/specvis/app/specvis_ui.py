@@ -2300,7 +2300,7 @@ class SpecvisWindow(QMainWindow):
             else:
                 hz = f"Block 2 {b2s} Hz, Block 3 {b3s} Hz"
             return (f"flicker perimetry, {hz}, {f['flicker']}, "
-                    f"{f['train_ms'] / 1000:g} s patch, answer or skip")
+                    f"{f['train_ms'] / 1000:g} s patch, {f.get('method') or fl.UPDOWN_FC}")
         v = b2.app_settings(self.block2)
         return ("forced choice" if v["forced_choice"] else "press only if seen") + ", rating " \
             + ("on" if v["awareness_rating"] else "off") + ", rates " \

@@ -454,6 +454,8 @@ with tempfile.TemporaryDirectory() as tmp:
     require(states == {fl.UPDOWN_FC: False, fl.ZEST_FC: True, fl.STAIRCASE_42: True},
             f"'Start at the Block 1 threshold' greyed out only for 2-down-1-up: {states}")
     dlg.method.setCurrentText(fl.UPDOWN_FC)
+    require(fl.UPDOWN_FC in win.block2_text() and "answer or skip" not in win.block2_text(),
+            f"START summary names the real method: {win.block2_text()}")
     dlg.freqs.setText("10, 20")
     win.flicker = fl.app_settings(dlg.values())
 

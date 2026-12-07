@@ -48,47 +48,134 @@ def _font(size_px: int):
     return ImageFont.load_default(size=size_px)
 
 
+#: For symbols the main font lacks (the Block 1 practice's "Seen ✓"; Arial has no tick).
+SYMBOL_FONTS = ("seguisym.ttf", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+                "DejaVuSans.ttf")
+
+
+def _symbol_font(size_px: int):
+    from PIL import ImageFont
+
+    for name in SYMBOL_FONTS:
+        try:
+            return ImageFont.truetype(name, size_px)
+        except OSError:
+            continue
+    return None
+
+
+_GLYPHS: dict = {}
+
+
+def _has_glyph(font, ch: str) -> bool:
+    """False when the font would draw its empty box for ``ch`` (drawn and compared with
+    the box it draws for a character no font has)."""
+    if font is None:
+        return False
+    if ch.isspace() or ch.isascii():
+        return True
+    key = (id(font), ch)
+    if key not in _GLYPHS:
+        from PIL import Image, ImageDraw
+
+        def picture(c):
+            im = Image.new("L", (int(font.size) * 3, int(font.size) * 3), 0)
+            ImageDraw.Draw(im).text((2, 2), c, fill=255, font=font)
+            return im.tobytes()
+
+        try:
+            _GLYPHS[key] = picture(ch) != picture("\uffff")
+        except Exception:                               # noqa: BLE001
+            _GLYPHS[key] = True
+    return _GLYPHS[key]
+
+
 class ImageText:
-    """On-screen text drawn as a picture, not with PsychoPy's TextStim.
+    """On-screen text drawn as a grey picture, the way the patches are drawn.
 
-    **Why.** Lab PC, 7 Dec 2026 (Intel UHD 630, 1920 x 1080 at 240 Hz, the 10 cd/m2
-    background of the lab scale): after a TextStim (or TextBox2) had been drawn ONCE, every
-    later frame of the window took about 5.7 ms instead of 4.17 -- for the rest of the
-    session. Block 1's 200 ms patch lasted ~280 ms after the instruction screen; after the
-    flicker practice's feedback 30 Hz ran at ~22 Hz and the 0.5 s patch lasted ~0.68 s. The
-    dropped-frame count (frames over 1.5 refreshes) did not see it. It did not happen with a
-    0.5 grey background, nor with the same text as an ImageStim, so all text here is
-    rendered with Pillow and shown as an ImageStim. tests/test_windows_safety.py fails if a
-    TextStim / TextBox2 comes back into this module or procedure/.
+    **Why not PsychoPy's TextStim.** Lab PC, 7 Dec 2026 (Intel UHD 630, 1920 x 1080 at
+    240 Hz, the 10 cd/m2 background of the lab scale): after a TextStim (or TextBox2) had
+    been drawn ONCE, every later frame took about 5.7 ms instead of 4.17 for the rest of
+    the session. Block 1's 200 ms patch lasted ~280 ms; 30 Hz flicker ran at ~22 Hz.
 
-    Takes the TextStim arguments this module uses (``text``, ``height`` in points,
-    ``color``, ``wrapWidth``, ``pos``, ``alignText``, ``anchorVert``); ``text``, ``pos``
-    and ``color`` can be changed later, as on a TextStim.
+    **Why not a coloured picture with a see-through mask** (the first ImageText, ecb102a).
+    Lab PC, 7 Dec evening: with the flat-field background on, the whole screen flickered
+    grey from the first screen with no text visible. That version made a new ImageStim
+    (2 new GPU textures) every time the text changed -- every 100 ms on the
+    head-positioning screen. And on the Mac, PsychoPy 2026.2 draws COLOUR images in our
+    off-screen-buffer window (useFBO) wrongly (any colour came out blue).
+
+    **So, now:** the words are drawn with Pillow straight onto a copy of the background
+    behind them (plain grey, or that piece of the flat-field image), and shown as ONE
+    single-channel ImageStim with no mask, made once and refilled in place -- exactly how
+    the Gabor patches and the flat-field pieces are drawn, the path proven at 240 Hz on
+    the lab PC. The box is opaque, so the background must be the real one: the backend
+    passes ``background(rect)`` and ``background_token()``.
+
+    Text is white, or black for dark colours (a grey picture has no colour); circles and
+    other shapes keep their colours. tests/test_windows_safety.py checks the rules above.
     """
 
     def __init__(self, win, text: str = "", height: float = 20.0, color="white",
                  wrapWidth: Optional[float] = None, pos=(0.0, 0.0), alignText: str = "center",
-                 anchorVert: str = "center", scale: float = 1.0):
+                 anchorVert: str = "center", scale: float = 1.0, background=None,
+                 background_token=None):
         self.win, self.height, self.wrap = win, float(height), wrapWidth
         self.align, self.anchor, self.scale = alignText, anchorVert, float(scale or 1.0)
         self.pos = pos
         self.color = color
         self.text = str(text)
-        self._built = None
+        self._background = background or self._plain_background
+        self._background_token = background_token or (lambda: None)
+        self._alpha_key = None
+        self._alpha = None                 # 0..1, top row first, physical pixels
+        self._shown_key = None
         self._stim = None
-        self._size = (0.0, 0.0)
-        self._build()
+        self.stims_made = 0                # ImageStims created: must stay at most 1
+        self.renders = 0                   # times the picture was refilled
 
-    def _lines(self, font, wrap_px: Optional[float]) -> List[str]:
+    # -- what is drawn ---------------------------------------------------------
+
+    def _plain_background(self, rect) -> np.ndarray:
+        value = float(np.mean(np.asarray(getattr(self.win, "color", (0.0,)), dtype=float)))
+        return np.full((rect[3], rect[2]), value)
+
+    def _ink(self) -> float:
+        """+1 (white) or -1 (black): the text's colour as a grey picture can show it."""
+        from psychopy import colors
+
+        try:
+            r, g, b = np.asarray(colors.Color(self.color).rgb1, dtype=float)[:3]
+        except Exception:                               # noqa: BLE001 -- unknown name
+            return 1.0
+        return 1.0 if 0.2126 * r + 0.7152 * g + 0.0722 * b >= 0.35 else -1.0
+
+    def _runs(self, text: str, font, symbols):
+        """The text cut into pieces, each with the font that has its characters."""
+        runs: List[list] = []
+        for ch in text:
+            f = font
+            if symbols is not None and not _has_glyph(font, ch) and _has_glyph(symbols, ch):
+                f = symbols
+            if runs and runs[-1][1] is f:
+                runs[-1][0] += ch
+            else:
+                runs.append([ch, f])
+        return runs
+
+    def _length(self, text: str, font, symbols) -> float:
+        return sum(f.getlength(t) for t, f in self._runs(text, font, symbols))
+
+    def _lines(self, font, wrap_px: Optional[float], symbols=None) -> List[str]:
         out: List[str] = []
         for para in self.text.split("\n"):
-            if not wrap_px or font.getlength(para) <= wrap_px:
+            if not wrap_px or self._length(para, font, symbols) <= wrap_px:
                 out.append(para)
                 continue
             line = ""
             for word in para.split(" "):
                 trial = word if not line else line + " " + word
-                if line and font.getlength(trial) > wrap_px:
+                if line and self._length(trial, font, symbols) > wrap_px:
                     out.append(line)
                     line = word
                 else:
@@ -96,23 +183,24 @@ class ImageText:
             out.append(line)
         return out
 
-    def _build(self) -> None:
+    def _render_alpha(self) -> Optional[np.ndarray]:
+        """The words as coverage 0..1 (Pillow), cached per text and layout."""
         from PIL import Image, ImageDraw
-        from psychopy import colors, visual
 
-        key = (str(self.text), str(self.color))
-        if key == self._built:
-            return
-        self._built = key
+        key = (str(self.text), self.height, self.wrap, self.align, self.scale)
+        if key == self._alpha_key:
+            return self._alpha
+        self._alpha_key = key
         if not str(self.text).strip():
-            self._stim = None
-            return
+            self._alpha = None
+            return None
         size_px = max(6, int(round(self.height * self.scale)))
         font = _font(size_px)
+        symbols = _symbol_font(size_px)
         wrap_px = self.wrap * self.scale if self.wrap else None
-        lines = self._lines(font, wrap_px)
+        lines = self._lines(font, wrap_px, symbols)
         step = int(round(size_px * 1.25))
-        widths = [font.getlength(t) for t in lines]
+        widths = [self._length(t, font, symbols) for t in lines]
         width = int(np.ceil(max(widths + [1.0]))) + 4
         height = step * len(lines) + 4
         img = Image.new("L", (width, height), 0)
@@ -120,28 +208,49 @@ class ImageText:
         for i, (t, tw) in enumerate(zip(lines, widths)):
             x = 2 if self.align == "left" else (
                 width - 2 - tw if self.align == "right" else (width - tw) / 2.0)
-            draw.text((x, 2 + i * step), t, fill=255, font=font)
-        alpha = np.flipud(np.asarray(img, dtype=float) / 255.0) * 2.0 - 1.0
-        rgb = np.asarray(colors.Color(self.color).rgb, dtype=float)[:3]
-        image = np.ones((height, width, 3)) * rgb
-        self._size = (width / self.scale, height / self.scale)
-        self._stim = visual.ImageStim(self.win, image=image, mask=alpha, units="pix",
-                                      size=self._size, interpolate=False)
+            for piece, f in self._runs(t, font, symbols):
+                draw.text((x, 2 + i * step), piece, fill=255, font=f)
+                x += f.getlength(piece)
+        self._alpha = np.asarray(img, dtype=float) / 255.0
+        return self._alpha
+
+    def _rect(self, alpha: np.ndarray):
+        """Where the picture goes: (column, row, width, height) in physical pixels from
+        the top-left, whole pixels so the letters stay sharp."""
+        h, w = alpha.shape
+        x, y = self.pos                                 # points, centre origin, y up
+        cy_pt = y - (h / self.scale) / 2.0 if self.anchor == "top" else (
+            y + (h / self.scale) / 2.0 if self.anchor == "bottom" else y)
+        win_w, win_h = (int(v) for v in self.win.size)
+        c0 = int(round(win_w / 2.0 + x * self.scale - w / 2.0))
+        r0 = int(round(win_h / 2.0 - cy_pt * self.scale - h / 2.0))
+        return (c0, r0, w, h)
 
     def draw(self) -> None:
-        self._build()
-        if self._stim is None:
+        from psychopy import visual
+
+        alpha = self._render_alpha()
+        if alpha is None:
             return
-        x, y = self.pos
-        if self.anchor == "top":
-            y -= self._size[1] / 2.0
-        elif self.anchor == "bottom":
-            y += self._size[1] / 2.0
-        # Whole pixels, so the letters stay sharp (interpolate=False).
-        w, h = self._size[0] * self.scale, self._size[1] * self.scale
-        x = (round(x * self.scale - w / 2.0) + w / 2.0) / self.scale
-        y = (round(y * self.scale - h / 2.0) + h / 2.0) / self.scale
-        self._stim.pos = (x, y)
+        rect = self._rect(alpha)
+        ink = self._ink()
+        key = (self._alpha_key, rect, ink, self._background_token())
+        if key != self._shown_key:
+            self._shown_key = key
+            back = np.asarray(self._background(rect), dtype=float)
+            image = np.flipud(back * (1.0 - alpha) + ink * alpha)   # first row = bottom
+            size = (rect[2] / self.scale, rect[3] / self.scale)
+            if self._stim is None:
+                self._stim = visual.ImageStim(self.win, image=image, units="pix", size=size,
+                                              interpolate=False, colorSpace="rgb")
+                self.stims_made += 1
+            else:
+                self._stim.image = image                # the same textures, refilled
+                self._stim.size = size
+            win_w, win_h = (int(v) for v in self.win.size)
+            self._stim.pos = ((rect[0] + rect[2] / 2.0 - win_w / 2.0) / self.scale,
+                              (win_h / 2.0 - rect[1] - rect[3] / 2.0) / self.scale)
+            self.renders += 1
         self._stim.draw()
 
 
@@ -191,6 +300,7 @@ class PsychoPyBackend(StimulusBackend):
 
         # PsychoPy's colour axis runs -1..1; ours runs 0..1.
         background = background_brightness * 2.0 - 1.0
+        self._plain_value = background
 
         self._win = visual.Window(
             size=(width_px, height_px),
@@ -265,6 +375,30 @@ class PsychoPyBackend(StimulusBackend):
             print(f"WARNING: refresh {before:.2f} Hz before the flat-field background, "
                   f"{self._measured_refresh:.2f} Hz with it. The display cannot keep up.",
                   flush=True)
+
+    def _text(self, win, **kw) -> "ImageText":
+        """Text for this window, painted onto the background really behind it."""
+        return ImageText(win, scale=self._scale, background=self._text_background,
+                         background_token=self._text_background_token, **kw)
+
+    def _text_background_token(self):
+        """Changes when the background behind text changes (map chosen or removed)."""
+        return (id(self._flat_field) if self._flat_field_on() else None,
+                getattr(self, "_plain_value", 0.0))
+
+    def _text_background(self, rect) -> np.ndarray:
+        """The background over ``rect`` (column, row, width, height; physical pixels from
+        the top-left) as PsychoPy values -1..1, top row first. Off-screen parts: grey."""
+        c0, r0, w, h = rect
+        out = np.full((h, w), float(getattr(self, "_plain_value", 0.0)))
+        if self._flat_field_on():
+            levels = self._flat_field.background_levels()
+            H, W = levels.shape[:2]
+            a0, b0 = max(r0, 0), max(c0, 0)
+            a1, b1 = min(r0 + h, H), min(c0 + w, W)
+            if a1 > a0 and b1 > b0:
+                out[a0 - r0:a1 - r0, b0 - c0:b1 - c0] = levels[a0:a1, b0:b1] / 255.0 * 2.0 - 1.0
+        return out
 
     def _flat_field_on(self) -> bool:
         return getattr(self, "_background_stim", None) is not None
@@ -619,10 +753,10 @@ class PsychoPyBackend(StimulusBackend):
         # SPACE / ESC reach it.
         cache = getattr(self, "_status_cache", None)
         if cache is None or cache["win"] is not win:
-            cache = self._status_cache = dict(win=win, circles=[], labels=[], text=ImageText(
+            cache = self._status_cache = dict(win=win, circles=[], labels=[], text=self._text(
                 win, text="", height=line_height, color="white",
                 wrapWidth=w * 0.85, alignText="center", pos=(0, h * 0.5 - line_height),
-                anchorVert="top", scale=self._scale))
+                anchorVert="top"))
             try:
                 win.winHandle.activate()
             except Exception:                           # noqa: BLE001 -- focus is best effort
@@ -633,20 +767,19 @@ class PsychoPyBackend(StimulusBackend):
         while len(cache["circles"]) < len(marks):
             cache["circles"].append(visual.Circle(win, radius=10, units="pix", fillColor=None,
                                                   lineWidth=3))
-            cache["labels"].append(ImageText(win, text="", height=line_height * 0.8,
-                                             scale=self._scale))
+            cache["labels"].append(self._text(win, text="", height=line_height * 0.8))
         for mark, circle, label in zip(marks, cache["circles"], cache["labels"]):
             pos = self._to_units(mark.centre_px)
             circle.radius = mark.radius_px / self._scale
             circle.pos = pos
             circle.lineColor = mark.colour
-            draw.append(circle)
             if mark.label:
                 if label.text != mark.label:
                     label.text = mark.label
                 label.pos = pos
                 label.color = mark.colour
-                draw.append(label)
+                draw.append(label)              # before its ring: the label box is opaque
+            draw.append(circle)
         refresh = self._measured_refresh if self._measured_refresh == self._measured_refresh \
             else 60.0
         flat = self._flat_field_on()
@@ -676,8 +809,8 @@ class PsychoPyBackend(StimulusBackend):
 
         win = self._require_window()
         h = win.size[1] / self._scale
-        message = ImageText(win, text=text, height=h * 0.03, color="white",
-                            pos=(0, h * 0.12), wrapWidth=h, scale=self._scale)
+        message = self._text(win, text=text, height=h * 0.03, color="white",
+                             pos=(0, h * 0.12), wrapWidth=h)
         refresh = self._measured_refresh if self._measured_refresh == self._measured_refresh \
             else 60.0
         flat = self._flat_field_on()
@@ -704,11 +837,11 @@ class PsychoPyBackend(StimulusBackend):
         w, h = win.size[0] / self._scale, win.size[1] / self._scale   # points
         line_height = h * 0.024
         has_marks = bool(marks)
-        message = ImageText(
+        message = self._text(
             win, text=text, height=line_height * (0.75 if has_marks else 1.0), color="white",
             wrapWidth=w * 0.8, alignText="center",
             pos=(0, h * 0.5 - line_height * 0.6) if has_marks else (0, 0),
-            anchorVert="top" if has_marks else "center", scale=self._scale)
+            anchorVert="top" if has_marks else "center")
         drawables = [message]
         for mark in marks:
             pos = self._to_units(mark.centre_px)
@@ -716,10 +849,10 @@ class PsychoPyBackend(StimulusBackend):
             drawables.append(visual.Circle(win, radius=radius, pos=pos, units="pix",
                                            lineColor=mark.colour, fillColor=None,
                                            lineWidth=3))
-            drawables.append(ImageText(win, text=mark.label, height=line_height * 0.85,
-                                       color=mark.colour,
-                                       pos=(pos[0], pos[1] - radius - line_height * 1.6),
-                                       wrapWidth=w * 0.3, scale=self._scale))
+            drawables.append(self._text(win, text=mark.label, height=line_height * 0.85,
+                                        color=mark.colour,
+                                        pos=(pos[0], pos[1] - radius - line_height * 1.6),
+                                        wrapWidth=w * 0.3))
         if self._flat_field_on():
             self._dirty = "all"
             self._restore()

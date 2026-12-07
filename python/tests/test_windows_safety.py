@@ -119,5 +119,93 @@ require(frame_timing_summary([good.timing_columns()] * 3, 240.0)["slow"] is Fals
         "and not a good one")
 require(frame_timing_summary([], 240.0)["patches"] == 0, "no patches: no crash")
 
+print("4. on-screen text: one picture per text, refilled; grey; no mask")
+# Lab PC, 7 Dec 2026 evening: the first ImageText made a new ImageStim (2 new GPU
+# textures) each time the text changed -- every 100 ms on the head-positioning screen --
+# and with the flat-field on the whole screen flickered grey with no text visible.
+import numpy as np  # noqa: E402
+from psychopy import event, visual  # noqa: E402
+from specvis.stimulus import psychopy_backend as pb  # noqa: E402
+from specvis.stimulus.backend import Mark  # noqa: E402
+
+made = []
+
+
+class FakeStim:
+    def __init__(self, win=None, image=None, **kw):
+        made.append(self)
+        self.image, self.kw, self.images = image, kw, [image]
+        self.__dict__.update({k: v for k, v in kw.items() if k != "image"})
+
+    def __setattr__(self, name, value):
+        if name == "image" and "images" in self.__dict__:
+            self.images.append(value)
+        object.__setattr__(self, name, value)
+
+    def draw(self):
+        pass
+
+
+class FakeWin:
+    size = (1920, 1080)
+    color = (-0.294, -0.294, -0.294)
+    winHandle = None
+    flips = 0
+
+    def flip(self, clearBuffer=True):
+        FakeWin.flips += 1
+
+
+class FakeFlatField:
+    size = (1920, 1080)
+
+    def background_levels(self):
+        return np.full((1080, 1920), 90.0)
+
+
+real = visual.ImageStim, visual.Circle, event.getKeys
+visual.ImageStim = FakeStim
+visual.Circle = FakeStim
+event.getKeys = lambda *a, **k: []
+try:
+    for flat in (False, True):
+        made.clear()
+        b = pb.PsychoPyBackend(fullscreen=False)
+        b._win, b._scale, b._measured_refresh, b._plain_value = FakeWin(), 1.0, 240.0, -0.294
+        if flat:
+            b._flat_field, b._background_stim, b._crops, b._dirty = \
+                FakeFlatField(), FakeStim(), {}, []
+            made.clear()
+        marks = [Mark((700.0, 500.0), 30.0, "L", "lime"), Mark((1200.0, 500.0), 30.0, "R", "red")]
+        for i in range(25):                       # 2.5 s of the positioning screen
+            b.show_status(f"Distance {590 + i} mm  Keep still", marks, 10.0)
+        texts = [s for s in made if not hasattr(s, "radius") and "lineWidth" not in s.kw]
+        status = b._status_cache["text"]
+        require(status.stims_made == 1 and status.renders == 25,
+                f"flat-field {'on' if flat else 'off'}: the status text is ONE ImageStim, "
+                f"refilled {status.renders} times for 25 different texts")
+        require(len(texts) == 3, f"  {len(texts)} text ImageStims in all (status + 2 labels)")
+        imgs = [im for s in texts for im in s.images]
+        require(all(np.ndim(im) == 2 for im in imgs) and not any("mask" in s.kw for s in texts),
+                "  every text picture is grey (2-D) with no mask, like the patches")
+        if flat:
+            req = b._text(b._win, text="x", height=20)
+            req.draw()
+            box = np.flipud(made[-1].images[-1])       # back to top row first
+            bare = box[req._alpha == 0]
+            require(bare.size and np.allclose(bare, 90 / 255 * 2 - 1)
+                    and box[req._alpha == 1].min() == 1.0,
+                    "  the box is the flat-field's own values where there are no letters")
+finally:
+    visual.ImageStim, visual.Circle, event.getKeys = real
+
+masks = []
+for node in ast.walk(ast.parse((HERE / "specvis/stimulus/psychopy_backend.py").read_text(encoding="utf-8"))):
+    if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "ImageStim":
+        if any(k.arg == "mask" for k in node.keywords):
+            masks.append(node.lineno)
+require(not masks, "no ImageStim with a mask in psychopy_backend.py"
+        + (f": lines {masks}" if masks else ""))
+
 print("\n" + ("ALL OK" if ok else "SOME CHECKS FAILED"))
 sys.exit(0 if ok else 1)
