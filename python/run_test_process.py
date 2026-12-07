@@ -396,7 +396,7 @@ def run_flicker_blocks(job, backend, settings, calibration, block1_folder, test,
 
 def run_check(job: dict) -> int:
     """A box that must measure exactly 10 cm, and the field the settings imply."""
-    from psychopy import event, visual
+    from psychopy import visual
     from specvis.stimulus.psychopy_backend import ImageText
     from specvis.stimulus.psychopy_backend import PsychoPyBackend
 
@@ -425,7 +425,9 @@ def run_check(job: dict) -> int:
                   color="white", pos=(0, h_px / scale * 0.3), scale=scale).draw()
         backend.draw_fixation((w_px / 2.0, h_px / 2.0), 30.0)
         win.flip()
-        event.waitKeys(keyList=["space", "escape"])
+        # Keep flipping while it stands: a screen left on one flip flickered grey on the
+        # lab PC (see PsychoPyBackend.hold_until_key).
+        backend.hold_until_key(["space", "escape"])
         print(json.dumps({"width_px": w_px, "height_px": h_px, "refresh_hz": backend.refresh_hz,
                           "half_degrees": [hx, hy], "fits": problem is None}), flush=True)
     finally:

@@ -688,6 +688,42 @@ class PsychoPyBackend(StimulusBackend):
 
     # -- input -----------------------------------------------------------------
 
+    def hold_until_key(self, keys: Sequence[str], redraw=None) -> str:
+        """Keep showing the picture already drawn until one of ``keys`` is pressed.
+
+        **Never stop flipping.** Lab PC, 7 Dec 2026 (Intel UHD 630, 1920 x 1080 at
+        240 Hz): a screen that was drawn, flipped ONCE and then left standing while
+        ``event.waitKeys()`` blocked flickered grey with its text invisible, from the very
+        first screen of a test. A window has two buffers and one flip puts the picture in
+        only one of them; when something on the PC presents the two in turn (a game
+        overlay, desktop composition, HDR or variable refresh) the screen alternates
+        between the picture and bare grey, and white text at 240 Hz averages away to
+        nothing. Flipping every frame puts the same picture in both buffers. The screens
+        that always flipped in a loop -- head positioning, the answer wait -- were the
+        steady ones in the same runs, which is what pointed here.
+
+        ``redraw`` is called before each flip and the frame buffer is cleared, as
+        elsewhere; without it the buffer is kept and shown again (and cleared once the key
+        comes, so the next screen does not draw on top of this one). With the flat-field
+        background the buffer is always kept: it holds the background image.
+        """
+        from psychopy import event
+
+        win = self._require_window()
+        event.clearEvents()             # as event.waitKeys() did: ignore earlier presses
+        keep = self._flat_field_on() or redraw is None
+        while True:
+            pressed = event.getKeys(keyList=list(keys))
+            if pressed:
+                if keep and not self._flat_field_on():
+                    win.clearBuffer()   # the kept picture must not stay under the next
+                return pressed[0]
+            if keep:
+                win.flip(clearBuffer=False)
+            else:
+                redraw()
+                win.flip()
+
     def wait_for_key(self, keys: Sequence[str], timeout_ms: Optional[float],
                      fixation: Optional[Fixation] = None, clear_events: bool = True
                      ) -> tuple[Optional[str], Optional[float]]:
@@ -831,7 +867,7 @@ class PsychoPyBackend(StimulusBackend):
     def show_screen(self, text: str, marks: Sequence[Mark] = (),
                     keys: Sequence[str] = ("space",)) -> str:
         """Text, plus labelled circles placed in screen pixels (top-left origin)."""
-        from psychopy import event, visual
+        from psychopy import visual
 
         win = self._require_window()
         w, h = win.size[0] / self._scale, win.size[1] / self._scale   # points
@@ -853,15 +889,19 @@ class PsychoPyBackend(StimulusBackend):
                                         color=mark.colour,
                                         pos=(pos[0], pos[1] - radius - line_height * 1.6),
                                         wrapWidth=w * 0.3))
+        def redraw() -> None:
+            for d in drawables:
+                d.draw()
+            if has_marks:
+                self.draw_fixation((win.size[0] / 2.0, win.size[1] / 2.0),
+                                   line_height * self._scale)
+
         if self._flat_field_on():
             self._dirty = "all"
             self._restore()
-        for d in drawables:
-            d.draw()
-        if has_marks:
-            self.draw_fixation((win.size[0] / 2.0, win.size[1] / 2.0),
-                               line_height * self._scale)
+        redraw()
         self._mark_dirty("all")
         self._flip()
-        pressed = event.waitKeys(keyList=list(keys))
-        return pressed[0]
+        # Then keep flipping the same picture: a screen left standing on one flip
+        # flickered grey on the lab PC (see hold_until_key).
+        return self.hold_until_key(keys, redraw)
