@@ -1310,14 +1310,18 @@ class FlickerDialog(QDialog):
         return None
 
     def _update(self, *_) -> None:
-        zest = self.method.currentText() == fl.ZEST_FC
+        method = self.method.currentText()
+        zest = method in fl.FORCED_CHOICE           # forced choice: no answer window
         self.answer.setEnabled(not zest)
         self.catch.setEnabled(not zest)
-        self.answers.setEnabled(zest)
+        self.answers.setEnabled(method == fl.ZEST_FC)
+        forced = ("Forced choice: after every patch LEFT arrow = horizontal stripes, RIGHT = "
+                  "vertical, guessing if nothing was seen; no time limit; no catch trials. ")
         self.task.setText(
-            "Forced choice: after every patch LEFT arrow = horizontal stripes, RIGHT = "
-            "vertical, guessing if nothing was seen; no time limit. ZEST allows for the 50 % "
-            "guessing; no catch trials." if zest else
+            forced + "2-down-1-up: 2 right in a row -> 4 dB fainter, 1 wrong -> 4 dB "
+            "stronger, 2 dB after the first reversal; from the strongest contrast; 8 "
+            "reversals, threshold = mean of the last 6." if method == fl.UPDOWN_FC else
+            forced + "ZEST allows for the 50 % guessing." if zest else
             "LEFT arrow = horizontal stripes, RIGHT = vertical, nothing if not seen. A right "
             "answer counts as seen (4-2 staircase).")
         problem = self.problem()
@@ -1347,8 +1351,11 @@ class FlickerDialog(QDialog):
                          f" on {self.n_places} places x {len(settings.frequencies)} "
                          f"frequencies: about {est['minutes']:.0f} min.")
         lines.append(f"Places: {self.places_source}. Without the setup; our estimate: "
-                     + ("~12 answers per spot and frequency (fewer where not seen), answer "
-                        "~0.75 s after the patch." if zest else "~7 patches per staircase."))
+                     + ({fl.UPDOWN_FC: "~32 answers per spot and frequency (~10 where not "
+                                       "seen), answer ~0.75 s after the patch.",
+                         fl.ZEST_FC: "~12 answers per spot and frequency (fewer where not "
+                                     "seen), answer ~0.75 s after the patch."}.get(
+                        method, "~7 patches per staircase.")))
         if self.block1_sf is not None and abs(self.block1_sf - v["spatial_frequency_cpd"]) > 1e-9:
             lines.append(f"<b style='color:#A32D2D'>Stripe frequency differs from Block 1's "
                          f"({self.block1_sf:g} c/°): Block 1's thresholds were measured "
@@ -1398,12 +1405,15 @@ class FlickerResultsWidget(QWidget):
         h.addWidget(t, 1)
         h.addWidget(FitImage(folder / "maps_all.png", "(no maps: see the log)"), 2)
         v.addLayout(h, 1)
-        zest = (meta.get("settings") or {}).get("method", fl.STAIRCASE_42) == fl.ZEST_FC
-        v.addWidget(_label(("A spot's dB per frequency comes from its own forced-choice ZEST "
-                            "(contrast answered right ~80 % of the time; 50 % = guessing)."
-                            if zest else
-                            "A spot's dB per frequency comes from its own 4-2 staircase; a "
-                            "right direction answer counted as seen.")
+        method = (meta.get("settings") or {}).get("method", fl.STAIRCASE_42)
+        v.addWidget(_label({fl.UPDOWN_FC: "A spot's dB per frequency comes from its own "
+                                          "forced-choice 2-down-1-up staircase (mean of the "
+                                          "last reversals, ~71 % right; 50 % = guessing).",
+                            fl.ZEST_FC: "A spot's dB per frequency comes from its own "
+                                        "forced-choice ZEST (contrast answered right ~80 % of "
+                                        "the time; 50 % = guessing)."}.get(
+                               method, "A spot's dB per frequency comes from its own 4-2 "
+                               "staircase; a right direction answer counted as seen.")
                            + " Blind spot seen = natural blind-spot spots with a threshold "
                            "(left out of the mean dB).", "small"))
         row = QHBoxLayout()

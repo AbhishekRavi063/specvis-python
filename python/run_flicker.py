@@ -13,7 +13,7 @@ mixed). See specvis/procedure/flicker.py.
 --eye L/R picks the eye's run; --block1 <folder> picks one run by hand. The eye, screen,
 distance and background are taken from that run.
 
-Forced choice (default): after every patch the person answers LEFT arrow = horizontal
+Forced choice (default, 2-down-1-up; or --method zest): after every patch the person answers LEFT arrow = horizontal
 stripes, RIGHT arrow = vertical, guessing if nothing was seen; no time limit; 8 practice
 trials with feedback first. ``--method 4-2``: answer only if seen (a right answer = seen).
 
@@ -35,7 +35,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from specvis.procedure.fixation import FIX_MOUSE, FIX_NONE, FIX_TRACKER  # noqa: E402
-from specvis.procedure.flicker import STAIRCASE_42, ZEST_FC  # noqa: E402
+from specvis.procedure.flicker import STAIRCASE_42, UPDOWN_FC, ZEST_FC  # noqa: E402
 from specvis.procedure.flicker import (FLICKERS, FREQUENCIES_OF_BLOCK, ON_OFF,  # noqa: E402
                                        FlickerSettings, continue_settings, results_text,
                                        run_flicker, unique_dir, write_outputs)
@@ -67,8 +67,9 @@ def main() -> int:
     ap.add_argument("--flicker", choices=FLICKERS, default=ON_OFF,
                     help="on/off (Hz = cycles/s, default) or reversal (Hz = reversals/s)")
     ap.add_argument("--train-s", type=float, default=0.5, help="seconds each patch is up")
-    ap.add_argument("--method", choices=("zest", "4-2"), default="zest",
-                    help="zest = forced choice (default); 4-2 = answer only if seen")
+    ap.add_argument("--method", choices=("2down1up", "zest", "4-2"), default="2down1up",
+                    help="2down1up = forced-choice 2-down-1-up (default); zest = forced-"
+                         "choice ZEST; 4-2 = answer only if seen")
     ap.add_argument("--practice", type=int, default=8, help="practice trials (0 = none)")
     ap.add_argument("--no-setup", action="store_true", help="skip the eye-tracker check")
     group = ap.add_mutually_exclusive_group()
@@ -109,7 +110,7 @@ def main() -> int:
             screen_height_mm=args.screen_height_mm, train_ms=1000.0 * args.train_s,
             setup=not args.no_setup, block1_folder=args.block1 or None,
             frequencies=freqs, flicker=args.flicker,
-            method=ZEST_FC if args.method == "zest" else STAIRCASE_42,
+            method={"2down1up": UPDOWN_FC, "zest": ZEST_FC}.get(args.method, STAIRCASE_42),
             practice_trials=args.practice,
             practice_pass=min(6, args.practice),
             fixation_monitoring=FIX_TRACKER if args.tracker else (FIX_MOUSE if args.mouse

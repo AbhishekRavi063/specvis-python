@@ -8,6 +8,7 @@ against simulated people, and checks the window's choices, presets and results v
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import math
 import os
@@ -133,10 +134,30 @@ d = fl.FlickerSettings()
 require(d.flicker == fl.ON_OFF and d.train_ms == 500.0
         and (d.iti_min_ms, d.iti_max_ms) == (400.0, 500.0),
         "on/off, 0.5 s patch, 400-500 ms gap (Aflah, 6 Dec)")
-require(d.method == fl.ZEST_FC and d.catch_used == 0.0 and d.zest_max_trials == 12
+require(d.method == fl.UPDOWN_FC and d.must_answer and d.catch_used == 0.0
+        and (d.ud_coarse_db, d.ud_fine_db, d.ud_reversals, d.ud_use_last) == (4, 2, 8, 6)
         and d.practice_trials == 8,
-        "forced-choice ZEST by default: no catch trials, 12 answers at most, 8 practice")
-z = d.new_location(0.05, top=0.9, floor=0.002)
+        "forced-choice 2-down-1-up by default (Aflah, 7 Dec): 4 then 2 dB, 8 reversals, "
+        "mean of last 6; no catch trials; 8 practice")
+u = d.new_location(0.05, top=0.9, floor=0.002)
+require(abs(u.next_level() - 0.9) < 1e-6, "2-down-1-up starts at the strongest contrast")
+db0 = fl.to_db(u.next_level())
+u.record(True)
+require(abs(fl.to_db(u.next_level()) - db0) < 1e-9, "one right answer: same contrast")
+u.record(True)
+require(abs(fl.to_db(u.next_level()) - (db0 + 4)) < 1e-9, "two right in a row: 4 dB fainter")
+u.record(False)
+require(abs(fl.to_db(u.next_level()) - (db0 + 2)) < 1e-9 and u.reversal_levels,
+        "one wrong: stronger; it is the first reversal, so already the 2 dB step (as in "
+        "Block 1's 4-2)")
+u.record(True); u.record(True)
+require(abs(fl.to_db(u.next_level()) - (db0 + 4)) < 1e-9, "after the first reversal: 2 dB")
+blind = d.new_location(0.05, top=0.9, floor=0.002)
+for _ in range(3):
+    blind.record(False)
+require(blind.finished() and blind.result().termination.value == "ceiling_not_seen",
+        "3 wrong at the strongest contrast: 'not seen at maximum'")
+z = dataclasses.replace(d, method=fl.ZEST_FC).new_location(0.05, top=0.9, floor=0.002)
 require(z.s.guess == 0.5 and abs(z.next_level() - 0.9) < 0.01,
         "ZEST: 50 % guessing, the first patches at the maximum")
 z.record(True); z.next_level(); z.record(True)
@@ -213,7 +234,8 @@ with tempfile.TemporaryDirectory() as tmp:
     require(not any(t["place"] == fl.CATCH for t in trials),
             "forced choice: no catch trials")
     require(max(sum(1 for t in trials if (t["place"], t["requested_hz"]) == k)
-                for k in orient) <= 18, "at most 12 (+6 near the maximum) answers per spot")
+                for k in orient) <= fl.FlickerSettings().ud_max_trials,
+            "no staircase over the safety limit")
     prac = read_csv(f2 / "practice.csv")
     require(len(prac) == 8 and all(abs(float(r["x_deg"])) < 3 for r in prac)
             and "Right" in getattr(p, "messages", []),
@@ -251,25 +273,29 @@ with tempfile.TemporaryDirectory() as tmp:
                 if r["condition"] == "all")
     require(code == 0 and int(allr["wrong"]) > 0, f"wrong answers counted: {allr['wrong']}")
 
-    print("4b. forced choice: a person who guesses when they see nothing")
-    code, res, _ = run(job_for("block2", flicker=dict(QUICK, frequencies=[30.0]),
-                               block1_folder=str(f1)),
-                       tmp, person=Person(blind_left=True, guess=True, flicker_limit=0.15),
-                       name="guess")
-    fg = pathlib.Path(res["block2_folder"])
-    summ = read_csv(fg / "summary.csv")
-    left = [r for r in summ if float(r["x_deg"]) < -0.5]
-    right = [r for r in summ if float(r["x_deg"]) > 0.5 and r["kind"] != "blind spot"]
-    blind_ok = sum(r["category"] == "blind" for r in left)
-    require(code == 0 and blind_ok >= 0.75 * len(left),
-            f"lucky guesses do not fake seeing: {blind_ok}/{len(left)} blind spots "
-            "'not seen at max'")
-    require(statistics.fmean(int(r["trials"]) for r in left) <= 9.5,
-            "blind spots end quickly: "
-            f"{statistics.fmean(int(r['trials']) for r in left):.1f} answers on average")
-    found = [float(r["threshold_contrast"]) for r in right if r["threshold_contrast"]]
-    require(len(found) >= 0.8 * len(right), f"seeing half: thresholds at {len(found)}/"
-            f"{len(right)} spots")
+    found_by = {}
+    for method, most in ((fl.UPDOWN_FC, 14.0), (fl.ZEST_FC, 9.5)):
+        print(f"4b. forced choice, {method}: a person who guesses when they see nothing")
+        code, res, _ = run(job_for("block2", flicker=dict(QUICK, frequencies=[30.0],
+                                                          method=method),
+                                   block1_folder=str(f1)),
+                           tmp, person=Person(blind_left=True, guess=True, flicker_limit=0.15),
+                           name="guess")
+        fg = pathlib.Path(res["block2_folder"])
+        summ = read_csv(fg / "summary.csv")
+        left = [r for r in summ if float(r["x_deg"]) < -0.5]
+        right = [r for r in summ if float(r["x_deg"]) > 0.5 and r["kind"] != "blind spot"]
+        blind_ok = sum(r["category"] == "blind" for r in left)
+        require(code == 0 and blind_ok >= 0.75 * len(left),
+                f"lucky guesses do not fake seeing: {blind_ok}/{len(left)} blind spots "
+                "'not seen at max'")
+        require(statistics.fmean(int(r["trials"]) for r in left) <= most,
+                "blind spots end quickly: "
+                f"{statistics.fmean(int(r['trials']) for r in left):.1f} answers on average")
+        found = [float(r["threshold_contrast"]) for r in right if r["threshold_contrast"]]
+        require(len(found) >= 0.8 * len(right), f"seeing half: thresholds at {len(found)}/"
+                f"{len(right)} spots")
+        found_by[method] = found
 
     print("4c. the 4-2 answer-or-skip still runs, with catch trials; same person")
     code, res, _ = run(job_for("block2", flicker=dict(QUICK, frequencies=[30.0],
@@ -283,9 +309,10 @@ with tempfile.TemporaryDirectory() as tmp:
             "4-2: catch trials present, method written to every row")
     s42 = [float(r["threshold_contrast"]) for r in read_csv(f42 / "summary.csv")
            if float(r["x_deg"]) > 0.5 and r["kind"] != "blind spot" and r["threshold_contrast"]]
-    gap = 20 * math.log10(statistics.median(found) / statistics.median(s42))
-    require(abs(gap) <= 4.0, f"forced-choice ZEST (guessing) and 4-2 (no guessing) agree on "
-            f"the same person within 4 dB: {gap:+.1f} dB")
+    for method, found in found_by.items():
+        gap = 20 * math.log10(statistics.median(found) / statistics.median(s42))
+        require(abs(gap) <= 4.0, f"forced-choice {method} (guessing) and 4-2 (no guessing) "
+                f"agree on the same person within 4 dB: {gap:+.1f} dB")
 
     print("5. an old job without block2_kind still runs the stripes test")
     code, res, _ = run(job_for("block2", block1_folder=str(f1), kind=None), tmp, name="old")

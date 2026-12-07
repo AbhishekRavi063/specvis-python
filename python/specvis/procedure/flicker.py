@@ -16,7 +16,14 @@ not end show as "not finished"). :func:`continue_settings` reads a stopped run b
 ``run_flicker(..., resume_rows=...)`` replays its answers into the staircases and goes on
 where it stopped, saving everything (old and new trials) in a new folder.
 
-**The task (default): forced choice with ZEST** (Aflah, 6 Dec: "forced choice ... response
+**Default since 7 Dec: forced choice with a 2-down-1-up staircase** (Aflah: 2 right in a
+row -> 4 dB fainter, 1 wrong -> 4 dB stronger, 2 dB after the first reversal; stop after 8
+reversals, threshold = mean of the last 6, ~71 % correct; see
+:mod:`specvis.threshold.updown`). It starts at the strongest contrast and 3 wrong answers
+there end it as "not seen at maximum" (our suggestions, so a spot blind to one frequency
+is not missed). The ZEST below remains an option.
+
+**Forced choice with ZEST** (Aflah, 6 Dec: "forced choice ... response
 window until they respond"; "go with ZEST"). The stripes are horizontal or vertical; the
 person must ALWAYS answer, LEFT arrow = horizontal, RIGHT arrow = vertical, guessing if
 they saw nothing, and the next trial waits for the answer (no time limit). A guess is right
@@ -79,6 +86,7 @@ from ..core.luminance import LuminanceCalibration
 from ..stimulus.backend import StimulusBackend, Texture
 from ..threshold.base import Termination
 from ..threshold.full_threshold import FullThresholdLocation, FullThresholdSettings, to_db
+from ..threshold.updown import UpDownLocation, UpDownSettings
 from ..threshold.zest import ZestLocationThreshold, ZestSettings
 from .block2 import (ANSWER_KEYS, BLIND_SPOT, HORIZONTAL, NOT_SEEN, ORIENTATION_DEG,
                      THRESHOLD, VERTICAL, Block2Settings, Place, _pct, _write_csv,
@@ -98,14 +106,19 @@ DEFAULT_FREQUENCIES = BLOCK2_FREQUENCIES
 FREQUENCIES_OF_BLOCK = {2: BLOCK2_FREQUENCIES, 3: BLOCK3_FREQUENCIES}
 CATCH = "catch"
 #: The two ways to run a flicker block (see the module notes).
+UPDOWN_FC = "2-down-1-up (forced choice)"
 ZEST_FC, STAIRCASE_42 = "ZEST (forced choice)", "4-2 (answer or skip)"
-METHODS = (ZEST_FC, STAIRCASE_42)
+METHODS = (UPDOWN_FC, ZEST_FC, STAIRCASE_42)
+FORCED_CHOICE = (UPDOWN_FC, ZEST_FC)
 #: Typical presentations per staircase (our estimate, for the time shown to the
 #: operator): 4-2 ~7 (one staircase plus, often, the second); forced-choice ZEST 12 at
 #: seen spots, ~7 at blind ones (simulated people, 6 Dec) -- 12 keeps the estimate on the
 #: safe side for a healthy eye.
 TYPICAL_PRESENTATIONS = 7
 TYPICAL_PRESENTATIONS_ZEST = 12
+#: 2-down-1-up from the strongest contrast, 8 reversals: ~32 at seen spots, ~10 at blind
+#: ones (simulated people, 7 Dec); 32 keeps the estimate on the safe side.
+TYPICAL_PRESENTATIONS_UPDOWN = 32
 #: Forced choice: the answer typically comes this long after the patch ends (our
 #: estimate, to check on the first runs).
 TYPICAL_ANSWER_MS = 750.0
@@ -121,8 +134,9 @@ class FlickerSettings(Block2Settings):
     flicker: str = ON_OFF
     #: Which block this is (2 = 30/40 Hz, 3 = 6/10/20 Hz): names screens and outputs.
     block: int = 2
-    #: Forced-choice ZEST (default) or the earlier 4-2 answer-or-skip.
-    method: str = ZEST_FC
+    #: 2-down-1-up forced choice (default, Aflah 7 Dec), forced-choice ZEST, or the
+    #: earlier 4-2 answer-or-skip.
+    method: str = UPDOWN_FC
     #: Aflah (6 Dec): 0.5 s patch; gap 400-500 ms ("0.5-0.8 looks long"). The 1.2 s
     #: answer window (``response_ms``) is used only by 4-2; forced choice waits.
     train_ms: float = 500.0
@@ -167,14 +181,34 @@ class FlickerSettings(Block2Settings):
     practice_pass: int = 6
     practice_ecc_deg: float = 3.0
 
+    #: 2-down-1-up (Aflah, 7 Dec): 2 right in a row -> 4 dB fainter, 1 wrong -> 4 dB
+    #: stronger, 2 dB after the first reversal (contrast dB, as written). Stop after 8
+    #: reversals, threshold = mean of the last 6 (user's choice, 7 Dec; ~71 % correct).
+    #: Our suggestions, from simulated people: start at the strongest contrast (from Block
+    #: 1's threshold a spot blind to one frequency was found "not seen" only ~45 % of the
+    #: time; from the top ~93 %) and 3 wrong at the strongest = "not seen at maximum".
+    ud_coarse_db: float = 4.0
+    ud_fine_db: float = 2.0
+    ud_reversals: int = 8
+    ud_use_last: int = 6
+    ud_max_trials: int = 60
+    ud_wrong_at_max: int = 3
+    ud_start_at_max: bool = True
+
     @property
     def forced_choice_zest(self) -> bool:
         return self.method == ZEST_FC
 
     @property
+    def must_answer(self) -> bool:
+        """Forced choice: every patch must be answered (2-down-1-up or ZEST). (Block 2's
+        own ``forced_choice`` field is not used by the flicker blocks.)"""
+        return self.method in FORCED_CHOICE
+
+    @property
     def catch_used(self) -> float:
         """The catch-trial share actually used (forced choice: none)."""
-        return 0.0 if self.forced_choice_zest else self.catch_fraction
+        return 0.0 if self.must_answer else self.catch_fraction
 
     def validate(self, refresh_hz: Optional[float] = None) -> None:
         if self.eye not in ("L", "R"):
@@ -189,6 +223,11 @@ class FlickerSettings(Block2Settings):
             raise SessionError(f"flicker must be one of {list(FLICKERS)}")
         if self.method not in METHODS:
             raise SessionError(f"method must be one of {list(METHODS)}")
+        if self.method == UPDOWN_FC:
+            try:
+                self.updown().validate()
+            except ValueError as e:
+                raise SessionError(f"2-down-1-up: {e}")
         if self.zest_min_trials < 1 or self.zest_max_trials < self.zest_min_trials:
             raise SessionError("ZEST: need 1 <= min answers <= max answers")
         if not 0.5 <= self.zest_blind_prob < 1.0:
@@ -251,8 +290,18 @@ class FlickerSettings(Block2Settings):
                             extend_near_top_trials=self.zest_extra_near_top,
                             anchor_top_trials=self.zest_first_at_max)
 
+    def updown(self, top: float = 1.0, floor: float = 0.001) -> UpDownSettings:
+        return UpDownSettings(min_contrast=floor, max_contrast=top,
+                              coarse_step_db=self.ud_coarse_db, fine_step_db=self.ud_fine_db,
+                              reversals=self.ud_reversals, use_last=self.ud_use_last,
+                              max_trials=self.ud_max_trials,
+                              wrong_at_max=self.ud_wrong_at_max)
+
     def new_location(self, start: float, top: float = 1.0, floor: float = 0.001):
         """One spot x frequency's threshold search, starting at ``start`` contrast."""
+        if self.method == UPDOWN_FC:
+            return UpDownLocation(self.updown(top, floor),
+                                  start_contrast=top if self.ud_start_at_max else start)
         if self.forced_choice_zest:
             loc = ZestLocationThreshold(self.zest(top, floor))
             loc.set_prior(math.log10(max(floor, min(start, top))),
@@ -291,10 +340,11 @@ def rate_label(hz: float) -> str:
 
 def estimate(settings: FlickerSettings, n_places: int) -> Dict[str, float]:
     """Trials and minutes for the operator (our estimate: about 7 patches per 4-2
-    staircase, 12 per forced-choice ZEST, the answer ~0.75 s after a forced-choice patch,
+    staircase, 12 per forced-choice ZEST, 32 per 2-down-1-up, the answer ~0.75 s after a forced-choice patch,
     ~20 s per break, ~15 s per practice round)."""
-    zest = settings.forced_choice_zest
-    per = TYPICAL_PRESENTATIONS_ZEST if zest else TYPICAL_PRESENTATIONS
+    zest = settings.must_answer
+    per = {UPDOWN_FC: TYPICAL_PRESENTATIONS_UPDOWN, ZEST_FC: TYPICAL_PRESENTATIONS_ZEST}.get(
+        settings.method, TYPICAL_PRESENTATIONS)
     patches = n_places * len(settings.frequencies) * per
     catches = round(settings.catch_used * patches)
     trials = patches + catches
@@ -535,7 +585,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
     t0 = time.perf_counter() - (float(rows[-1]["ms_from_start"]) / 1000.0 if rows else 0.0)
     aborted = False
     answer_keys = list(ANSWER_KEYS)
-    forced = settings.forced_choice_zest
+    forced = settings.must_answer
     practice_rows: List[dict] = []
 
     def wait(ms: float) -> None:
@@ -789,7 +839,7 @@ def task_text(settings: FlickerSettings) -> str:
             "seconds somewhere around it.\n")
     keys = ("LEFT arrow  =  horizontal stripes  (like  =  )\n"
             "RIGHT arrow  =  vertical stripes  (like  ||  )\n\n")
-    if settings.forced_choice_zest:
+    if settings.must_answer:
         return (head + "After EVERY patch, say which way its stripes go:\n\n" + keys
                 + "Always answer, even if you saw nothing: then just guess.\n"
                 "You may answer while the patch is still on. Take your time.")
@@ -979,11 +1029,14 @@ def write_outputs(outcome: FlickerOutcome, directory: pathlib.Path,
                                "is what was on the screen.",
                                "Hz = reversals per second (reversal) or cycles per second "
                                "(on/off).",
-                               ("Forced choice: every patch answered (guessing if not seen); "
-                                "a ZEST threshold is the contrast answered right ~80 % of the "
-                                "time (50 % = guessing)." if s.forced_choice_zest else
-                                "Seen = the stripe direction answered right; a wrong answer "
-                                "counts as not seen.")])
+                               {UPDOWN_FC: "Forced choice: every patch answered (guessing if "
+                                           "not seen); a 2-down-1-up threshold is the mean of "
+                                           "the last reversals, ~71 % right (50 % = guessing).",
+                                ZEST_FC: "Forced choice: every patch answered (guessing if not "
+                                         "seen); a ZEST threshold is the contrast answered "
+                                         "right ~80 % of the time (50 % = guessing)."}.get(
+                                    s.method, "Seen = the stripe direction answered right; a "
+                                    "wrong answer counts as not seen.")])
     (directory / "session.json").write_text(json.dumps(meta, indent=2, default=str))
     if maps:
         try:
