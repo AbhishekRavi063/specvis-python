@@ -46,7 +46,8 @@ from ..core.flatfield import FlatFieldMap, FlatFieldStore
 from ..core.gabor import GaborParameters, minimum_renderable_contrast, render_brightness
 from ..core.luminance import MEASUREMENT_POINTS, LuminanceCalibration
 from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, FAILURE_REASONS, FULL,
-                                   FULL_THRESHOLD, H24_2, SITA_FAST,
+                                   FT_STANDARD_STEPS_DB, FULL_THRESHOLD, H24_2,
+                                   SITA_FAST, ft_step_problem,
                                    STRATEGIES,
                                    STRATEGY_NAMES, PerimetrySettings, background_for,
                                    blind_spot_position, default_calibration,
@@ -2487,6 +2488,18 @@ class SpecvisWindow(QMainWindow):
                            "run (Step 4).")
         return out
 
+    @staticmethod
+    def _ft_step_warning(s) -> str:
+        """Shown in the procedure line when the Full Threshold steps are not 4/2/4."""
+        steps = (s.ft_coarse_step_db, s.ft_fine_step_db, s.ft_retest_db)
+        problem = ft_step_problem(*steps)
+        if problem:
+            return "   WARNING: " + problem + " A test will not start."
+        if tuple(steps) != FT_STANDARD_STEPS_DB:
+            return ("   NOTE: not the standard "
+                    + "/".join(f"{v:g}" for v in FT_STANDARD_STEPS_DB) + " dB steps")
+        return ""
+
     def _table_text(self) -> str:
         if not self.prior_table_file.exists():
             return "none yet (run pilots, then build it)"
@@ -2545,6 +2558,7 @@ class SpecvisWindow(QMainWindow):
                f"reversals, second staircase if > {s.ft_retest_db:g} dB from the start"
                + (", blind-neighbour start ON (not in the published method)"
                   if s.ft_blind_neighbour_start else "")
+               + self._ft_step_warning(s)
                if s.strategy == FULL_THRESHOLD else
                (f"stop: SITA Fast (seed points SD < {s.zest.sd_stop:.2f} log10)"
                 if s.strategy == SITA_FAST else f"stop at SD < {s.zest.sd_stop:.2f} log10")

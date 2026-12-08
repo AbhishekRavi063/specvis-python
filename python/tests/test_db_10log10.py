@@ -106,6 +106,29 @@ except SessionError:
 require(upgrade_settings({"ft_coarse_step_db": 4.0, "db_scale": 10.0})["ft_coarse_step_db"] == 4.0,
         "already-new values are never halved twice")
 
+print("3b. steps converted twice (lab PC 8 Dec: tagged 10 but 2/1/2) are refused")
+from specvis.procedure.perimetry import FT_MIN_STEPS_DB, ft_step_problem  # noqa: E402
+twice = settings_from_dict(dict(new, ft_coarse_step_db=2.0, ft_fine_step_db=1.0,
+                                ft_retest_db=2.0, db_scale=10.0))
+require((twice.ft_coarse_step_db, twice.ft_fine_step_db) == (2.0, 1.0),
+        "the tag is kept as written (no guessing on load)")
+try:
+    twice.validate()
+    require(False, "2/1 dB, retest 2, tagged db_scale 10: refused")
+except SessionError as e:
+    require("converted" in str(e) and "preset" in str(e),
+            "2/1 dB, retest 2, tagged db_scale 10: refused, and says to load a preset")
+for bad in (dict(ft_coarse_step_db=2.5), dict(ft_fine_step_db=1.0), dict(ft_retest_db=2.0)):
+    try:
+        PerimetrySettings(**bad).validate()
+        require(False, f"refuses {bad}")
+    except SessionError:
+        require(True, f"refuses {bad}")
+require(ft_step_problem(*FT_MIN_STEPS_DB) == "" and ft_step_problem(4.0, 2.0, 4.0) == "",
+        "the minimums themselves and the standard 4/2/4 are accepted")
+PerimetrySettings(strategy="zest", ft_coarse_step_db=2.0).validate()
+require(True, "only checked when Full Threshold is the method")
+
 print("4. preset / settings files")
 with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)

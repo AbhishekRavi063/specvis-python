@@ -176,6 +176,27 @@ STRATEGY_NAMES = {SITA_FAST: "SITA Fast (ZEST engine)", ZEST_FULL: "ZEST (full)"
 SEEN, WEAK, BLIND, NOT_FINISHED = "seen", "weak", "blind", "not_finished"
 
 
+#: The standard Full Threshold steps in today's dB (10 x log10, since 8 Dec 2026): the
+#: same patches as the old 8-4 steps with retest 8.
+FT_STANDARD_STEPS_DB = (4.0, 2.0, 4.0)
+#: Smallest steps the app accepts (coarse, fine, retest). Below these the steps were
+#: almost certainly converted twice -- an old build saved 4/2/4 without the db_scale
+#: tag, a newer one halved them again to 2/1/2 and tagged them (lab PC, 8 Dec 2026) --
+#: so the tag alone cannot be trusted.
+FT_MIN_STEPS_DB = (3.0, 1.5, 3.0)
+
+
+def ft_step_problem(coarse: float, fine: float, retest: float) -> str:
+    """'' when the Full Threshold steps are usable, else why not (plain words)."""
+    if all(v >= m for v, m in zip((coarse, fine, retest), FT_MIN_STEPS_DB)):
+        return ""
+    std = "/".join(f"{v:g}" for v in FT_STANDARD_STEPS_DB)
+    lo = "/".join(f"{v:g}" for v in FT_MIN_STEPS_DB)
+    return (f"Full Threshold steps {coarse:g}/{fine:g} dB, retest {retest:g} dB are below "
+            f"the smallest sensible ({lo}); they were probably converted to 10 x log10 dB "
+            f"twice. Load a lab preset, or set the standard {std} (coarse/fine/retest).")
+
+
 @dataclass
 class PerimetrySettings:
     participant_id: str = "pilot"
@@ -468,6 +489,10 @@ class PerimetrySettings:
         if self.strategy not in STRATEGIES:
             raise SessionError(f"strategy must be one of {STRATEGIES}")
         if self.strategy == FULL_THRESHOLD:
+            problem = ft_step_problem(self.ft_coarse_step_db, self.ft_fine_step_db,
+                                      self.ft_retest_db)
+            if problem:
+                raise SessionError(problem)
             try:
                 self.full_threshold_settings().validate()
             except ValueError as e:
