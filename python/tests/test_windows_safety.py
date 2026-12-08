@@ -21,6 +21,12 @@ import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+from specvis.console import use_utf8_console  # noqa: E402
+
+# This file prints "Seen \u2713" in its own check names: on a Windows console without
+# PYTHONUTF8 (cp1252) that crashed the test itself (lab PC, 8 Dec).
+use_utf8_console()
 ok = True
 
 
