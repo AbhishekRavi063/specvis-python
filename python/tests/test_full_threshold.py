@@ -139,13 +139,14 @@ for i in range(3000):
         mismatch += 1
 require(mismatch == 0, f"stop reason, final value and presentations all match ({mismatch} differ)")
 
-print("4. our units: Humphrey-size steps by default")
+print("4. our units (10 log10, 8 Dec 2026): Humphrey-size steps by default")
 d = FullThresholdSettings()
-require((d.coarse_step_db, d.fine_step_db, d.retest_db) == (8.0, 4.0, 8.0),
-        "steps 8 then 4 contrast dB (= Humphrey 4 then 2), second staircase beyond 8")
+require((d.coarse_step_db, d.fine_step_db, d.retest_db) == (4.0, 2.0, 4.0),
+        "steps 4 then 2 contrast dB (x2.512 then x1.585), second staircase beyond 4")
 loc = FullThresholdLocation(start_contrast=0.05)
 loc.record(True)
-require(abs(to_db(loc.next_level()) - (to_db(0.05) + 8)) < 1e-9, "seen -> 8 dB fainter")
+require(abs(to_db(loc.next_level()) - (to_db(0.05) + 4)) < 1e-9
+        and abs(0.05 / loc.next_level() - 10 ** 0.4) < 1e-9, "seen -> 4 dB fainter (x2.512)")
 loc = FullThresholdLocation(start_contrast=0.05, renderable_floor=0.01)
 for _ in range(10):
     if loc.finished():
@@ -254,7 +255,7 @@ require(abs(r["middle_db"] - (r["strongest_db"] + r["faintest_db"]) / 2) < 0.02
         f"no dithering: {r['strongest_db'] + 0.0:.1f} to {r['faintest_db']:.1f} dB "
         f"(one grey step), middle {r['middle_db']:.1f}")
 r = contrast_range_db(PerimetrySettings(), default_calibration(PerimetrySettings()))
-require(r["faintest_db"] == 60.0, "dithered: the faintest end is the search floor (60 dB)")
+require(r["faintest_db"] == 30.0, "dithered: the faintest end is the search floor (30 dB)")
 LAB = dict(strategy=FULL_THRESHOLD, extent=H24_2, screen_width_mm=302.0, viewing_distance_mm=240.0)
 for f, name, n_blind in ((healthy, "healthy", 0), (right_hemianopia, "hemianopia", 24)):
     o, _ = run(f, 21, settings_overrides=LAB)
@@ -265,11 +266,11 @@ for f, name, n_blind in ((healthy, "healthy", 0), (right_hemianopia, "hemianopia
             and o.contrast_range["ft_start_rule"] == "middle of the measurable range",
             f"24-2, {name}: seeds started at {o.contrast_range['ft_start_db']} dB, the middle")
     first = [r["requested_contrast"] for r in o.trial_rows if r["kind"] == "staircase"][:1]
-    require(first and abs(-20 * math.log10(first[0]) - o.contrast_range["middle_db"]) < 0.1,
+    require(first and abs(to_db(first[0]) - o.contrast_range["middle_db"]) < 0.1,
             f"24-2, {name}: the first test flash is at the middle")
 o, _ = run(healthy, 22, settings_overrides=dict(LAB, ft_start_contrast=0.1))
-require(o.contrast_range["ft_start_rule"] == "given" and abs(o.contrast_range["ft_start_db"] - 20) < 0.01,
-        "a given start is used as given (0.1 = 20 dB)")
+require(o.contrast_range["ft_start_rule"] == "given" and abs(o.contrast_range["ft_start_db"] - 10) < 0.01,
+        "a given start is used as given (0.1 = 10 dB)")
 with tempfile.TemporaryDirectory() as tmp:
     meta = json.loads((write_outputs(o, pathlib.Path(tmp) / "R") / "session.json").read_text(encoding="utf-8"))
     require(meta["grid"] == H24_2 and "middle_db" in meta["contrast_range"],

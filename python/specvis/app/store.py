@@ -23,6 +23,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from ..core.contrast_db import upgrade_settings as upgrade_db_settings
+
 PYTHON_DIR = pathlib.Path(__file__).resolve().parents[2]
 DATA_DIR = PYTHON_DIR / "output"
 PERIMETRY_DIR = DATA_DIR / "perimetry"
@@ -245,7 +247,9 @@ def list_presets(directory: pathlib.Path = PRESETS_DIR) -> List[Preset]:
     for path in sorted(directory.glob("*.json")):
         try:
             d = json.loads(path.read_text(encoding="utf-8"))
-            out.append(Preset(d["name"], d.get("description", ""), d.get("settings", {}), path,
+            # dB values saved before 8 Dec 2026 (20 x log10) are converted on reading.
+            out.append(Preset(d["name"], d.get("description", ""),
+                              upgrade_db_settings(d.get("settings", {})), path,
                               d.get("test") or "block1", d.get("block2") or {}))
         except (OSError, ValueError, KeyError):
             continue
@@ -275,7 +279,8 @@ def load_settings_file(path: pathlib.Path) -> Preset:
     if "settings" not in d:
         raise ValueError("not a ReFreM settings file")
     return Preset(d.get("name", pathlib.Path(path).stem), d.get("description", ""),
-                  d["settings"], pathlib.Path(path), d.get("test") or "block1",
+                  upgrade_db_settings(d["settings"]), pathlib.Path(path),
+                  d.get("test") or "block1",
                   d.get("block2") or {})
 
 

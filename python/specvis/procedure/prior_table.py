@@ -33,7 +33,7 @@ contrast sensitivity across the visual field:
   Baldwin et al. (2012), "Interpolation between cardinal meridians" and the Matlab code
   of their Appendix B (p. 17).
 
-So, in log10 threshold contrast (higher = worse; dB = -20 x log10)::
+So, in log10 threshold contrast (higher = worse; dB = -10 x log10, core.contrast_db)::
 
     log10 threshold = a + sqrt((s_h * x)^2 + (s_v * y)^2)
 
@@ -66,6 +66,8 @@ import statistics
 import time
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
+
+from ..core.contrast_db import DB_SCALE, OLD_DB_SCALE, log10_to_db
 
 #: The table file is written in contrast dB (-20 x log10 contrast; higher = better), the
 #: unit people read. In memory everything stays in log10 contrast, the unit ZEST uses.
@@ -123,13 +125,16 @@ class PriorTable:
             f.write(f"# ReFreM perimetry normal table. {self.source}\n")
             if self.spatial_frequency_cpd is not None:
                 f.write(f"# stimulus_cpd {self.spatial_frequency_cpd:g}\n")
+            # Which dB formula the columns use (tables from before 8 Dec 2026 have no
+            # such line: 20 x log10).
+            f.write(f"# db_scale {DB_SCALE:g}\n")
             w = csv.writer(f)
             w.writerow(COLUMNS)
             def db(v):            # log10 contrast -> dB; a spread scales without the sign
-                return "" if math.isnan(v) else round(-20.0 * v, 3)
+                return "" if math.isnan(v) else round(log10_to_db(v), 3)
             for (x, y), e in sorted(self.entries.items()):
                 w.writerow([x, y, e.n_participants, e.n_sessions, db(e.mean_log10),
-                            "" if math.isnan(e.sd_log10) else round(20.0 * e.sd_log10, 3),
+                            "" if math.isnan(e.sd_log10) else round(DB_SCALE * e.sd_log10, 3),
                             round(10 ** e.mean_log10, 5), db(e.raw_mean_log10),
                             db(e.hill_log10)])
         return path
@@ -139,19 +144,23 @@ class PriorTable:
         path = pathlib.Path(path)
         entries = {}
         cpd = None
+        db_scale = OLD_DB_SCALE                 # no "# db_scale" line: before 8 Dec 2026
         with path.open(encoding="utf-8") as f:
             raw = list(f)
         for line in raw:
             if line.startswith("# stimulus_cpd "):
                 cpd = float(line.split()[2])
+            elif line.startswith("# db_scale "):
+                db_scale = float(line.split()[2])
+        per_db = 1.0 / db_scale                 # dB -> log10 contrast (sign below)
         lines = [line for line in raw if not line.startswith("#")]
         for row in csv.DictReader(lines):
             def num(name, scale=1.0):
                 v = row.get(name) or ""
                 return float(v) * scale if v else float("nan")
             if "normal_db" in row:                       # current files: dB
-                values = (num("normal_db", -0.05), num("sd_db", 0.05),
-                          num("plain_average_db", -0.05), num("hill_db", -0.05))
+                values = (num("normal_db", -per_db), num("sd_db", per_db),
+                          num("plain_average_db", -per_db), num("hill_db", -per_db))
             else:                                        # older files: log10 contrast
                 values = (num("mean_log10"), num("sd_log10"), num("raw_mean_log10"),
                           num("hill_log10"))
@@ -296,11 +305,11 @@ class Hill:
     def describe(self, spatial_frequency_cpd: Optional[float] = None) -> str:
         parts = []
         for name, s in zip(self.SLOPES, self.slopes):
-            text = f"{name} {20 * s:.2f} dB/deg"
+            text = f"{name} {DB_SCALE * s:.2f} dB/deg"
             if spatial_frequency_cpd:
-                text += f" ({20 * s / spatial_frequency_cpd:.2f} dB/cycle)"
+                text += f" ({DB_SCALE * s / spatial_frequency_cpd:.2f} dB/cycle)"
             parts.append(text)
-        return (f"hill top {-20 * self.a:.1f} dB ({10 ** self.a:.4f} contrast); "
+        return (f"hill top {log10_to_db(self.a):.1f} dB ({10 ** self.a:.4f} contrast); "
                 + ", ".join(parts))
 
 

@@ -5,7 +5,7 @@ luminance of each (cd/m^2), and hands the readings here. Nothing in this module 
 hardware, so it can be tested.
 
 Contrast is Michelson contrast around the background, as everywhere in the app, and
-contrast dB is ``-20 log10(contrast)`` (larger = fainter).
+contrast dB is ``10 log10(1/contrast)`` (larger = fainter; core.contrast_db).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Dict, List, Sequence
 
 import numpy as np
 
+from .contrast_db import to_db
 from .luminance import TABLE_SIZE
 
 LEVELS = 255            # 8-bit: grey levels 0..255; brightness % = level / 255 * 100
@@ -78,8 +79,8 @@ def summarise(levels: Sequence[int], cd_m2: Sequence[float], bg_level: int) -> D
     out = dict(black_cd_m2=black, white_cd_m2=white, background_level=bg_level,
                background_cd_m2=float(bg), strongest_contrast=strongest,
                grey_step_contrast=step)
-    out["strongest_db"] = -20 * math.log10(strongest) if strongest > 0 else float("inf")
-    out["grey_step_db"] = -20 * math.log10(step) if step and step > 0 else float("nan")
+    out["strongest_db"] = to_db(strongest) if strongest > 0 else float("inf")
+    out["grey_step_db"] = to_db(step) if step and step > 0 else float("nan")
     out["middle_db_no_dither"] = (out["strongest_db"] + out["grey_step_db"]) / 2
     return out
 

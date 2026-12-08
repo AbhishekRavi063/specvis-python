@@ -41,6 +41,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit,
                              QProgressBar, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QTableWidget,
                              QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
+from ..core.contrast_db import to_db
 from ..core.flatfield import FlatFieldMap, FlatFieldStore, gain as flat_gain, new_map_id
 from ..core.gabor import GaborParameters, minimum_renderable_contrast, render_brightness
 from ..core.luminance import MEASUREMENT_POINTS, LuminanceCalibration
@@ -677,7 +678,7 @@ class ResultsDialog(QDialog):
         v.addLayout(maps, 1)
 
         controls = QHBoxLayout()
-        self.iso = _spin(0.5, 10.0, 3.0, 0.5, 1, "dB")
+        self.iso = _spin(0.5, 10.0, 1.5, 0.5, 1, "dB")
         self.interp = _ispin(1, 12, 6)
         self.density = _ispin(2, 20, 7)
         self.scheme = QComboBox()
@@ -973,7 +974,7 @@ class FixMonitorDialog(QDialog):
 def _range_line(s: PerimetrySettings, cal) -> str:
     """The measurable dB range at this background, and where the staircase seeds start."""
     r = contrast_range_db(s, cal)
-    start = (f"{-20 * math.log10(s.ft_start_contrast):.1f} dB (given)" if s.ft_start_contrast
+    start = (f"{to_db(s.ft_start_contrast):.1f} dB (given)" if s.ft_start_contrast
              else f"{r['middle_db']:.1f} dB (middle of the range)")
     return (f"dB range           {r['strongest_db'] + 0.0:.1f} (strongest) to "
             f"{r['faintest_db']:.1f} (faintest{', dithered' if s.dithering else ''}); "
@@ -1008,7 +1009,7 @@ class ProcedureDialog(QDialog):
         form.addRow("Missed strong patches allowed, at most", self.miss)
         form.addRow("Break every", self.brk)
         form.addRow("Practice trials", self.practice)
-        # Full Threshold (4-2). Contrast dB: 2 of ours = 1 Humphrey dB.
+        # Full Threshold (4-2). Contrast dB = 10 log10(1/C) (core.contrast_db).
         self.ft_start = _spin(0.0, 1.0, s.ft_start_contrast, 0.01, 3)
         self.ft_coarse = _spin(1.0, 20.0, s.ft_coarse_step_db, 1.0, 1, "dB")
         self.ft_fine = _spin(0.5, 10.0, s.ft_fine_step_db, 0.5, 1, "dB")
@@ -1016,8 +1017,8 @@ class ProcedureDialog(QDialog):
         self.ft_blind = QCheckBox("Start at the maximum next to blind neighbours "
                                   "(our suggestion, NOT the published method)")
         self.ft_blind.setChecked(s.ft_blind_neighbour_start)
-        form.addRow(_label("Full Threshold (4-2), in contrast dB "
-                           "(2 of ours = 1 Humphrey dB):"))
+        form.addRow(_label("Full Threshold (4-2), in contrast dB = 10 log10(1/C): "
+                           "4 dB = contrast x2.512, 2 dB = x1.585"))
         form.addRow("Seed points start at contrast (0 = middle of the dB range)",
                     self.ft_start)
         form.addRow("First step", self.ft_coarse)
@@ -2539,14 +2540,14 @@ class SpecvisWindow(QMainWindow):
         floor = 0.0 if s.dithering else minimum_renderable_contrast(cal, bg_lum)
         top = min(s.zest.max_contrast, cal.max_achievable_contrast(bg_lum))
         lo_c = max(floor, s.zest.min_contrast)
-        self.f_db_min.setText(f"{-20 * math.log10(top) + 0.0:.1f}")
-        self.f_db_max.setText(f"{-20 * math.log10(lo_c):.1f}")
+        self.f_db_min.setText(f"{to_db(top) + 0.0:.1f}")
+        self.f_db_max.setText(f"{to_db(lo_c):.1f}")
         lum = bg_lum
         self.f_maxlum.setText(f"{lum * (1 + top):.2f}" + ("" if cal.calibrated else " (assumed)"))
         self.f_minlum.setText(f"{lum * (1 + lo_c):.3f}" + ("" if cal.calibrated else " (assumed)"))
         self.f_size_y.setText(f"{s.diameter_degrees:g}")
         self.grid_pane.set_settings(s)
-        self.f_db_range.setText(f"{-20 * math.log10(top) + 0.0:.1f} to {-20 * math.log10(lo_c):.1f} dB"
+        self.f_db_range.setText(f"{to_db(top) + 0.0:.1f} to {to_db(lo_c):.1f} dB"
                                 f"   (contrast {top:.2f} to {lo_c:.4f})")
         self.f_sigma.setText(f"{s.diameter_degrees / 6:.3f}")
         self.f_spacing.setText("6 / 6" if s.extent.startswith("24-2") else "4 / 6")

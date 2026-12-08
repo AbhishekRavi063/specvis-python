@@ -311,7 +311,8 @@ With the eye tracker, the **probe block** then runs before the test (our design)
 - **Background:** 10 cd/m², as on the Humphrey perimeter.
 - **Method:** Full Threshold 4-2 staircase, as published in the Open Perimetry Interface
   (OPI).
-  - **Steps:** 8 then 4 of our contrast dB.
+  - **Steps:** 4 then 2 contrast dB (contrast ×2.512, then ×1.585); a second staircase if
+    the result is more than 4 dB from the start.
   - **Seeds:** 4 seed points start in the middle of the measurable range.
   - **Other points:** they start from their finished neighbours.
   - **Other methods:** ZEST (full) and SITA Fast are still in Step 4, for comparison.
@@ -327,6 +328,10 @@ With the eye tracker, the **probe block** then runs before the test (our design)
 
   A session is **VALID** only if all checks pass.
 - **Results:** sensitivity in contrast dB, on a grid map and a contour map.
+- **Contrast dB** = 10·log10(1/C), C = Michelson contrast (Aflah, 8 Dec 2026). Before that
+  the app used 20·log10, so old results show numbers **twice** as big (old steps "8-4" =
+  4-2 now; the patches are the same). Old settings files and normal tables are converted
+  when loaded; to compare old results by hand, divide their dB by 2.
 
 ### 6.4 The normal table (pilot)
 
