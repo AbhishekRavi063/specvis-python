@@ -107,5 +107,25 @@ require(plain.returncode != 0 and b"UnicodeEncodeError" in plain.stderr,
 require(fixed.returncode == 0 and "Seen \u2713".encode("utf-8") in fixed.stdout,
         "with use_utf8_console() it prints, as UTF-8")
 
+print("3. slow frames are visible in the data (software self-report, not a photodiode)")
+sys.path.insert(0, str(HERE))
+from specvis.stimulus.backend import PresentationReport, frame_timing_summary  # noqa: E402
+
+# Block 1's 200 ms patch at 240 Hz = 48 frames; the lab PC after a TextStim: 5.7 ms each.
+good = PresentationReport(48, 0, 240.0, 0, [1000 / 240] * 47)
+slow = PresentationReport(48, 0, 240.0, 0, [5.7] * 47)
+require(abs(good.shown_ms - 200.0) < 0.1 and good.late_frames == 0
+        and abs(good.median_frame_ms - 4.167) < 0.01, f"a good patch: {good.timing_columns()}")
+require(slow.dropped_frames == 0 and slow.late_frames == 47 and abs(slow.shown_ms - 273.6) < 0.1,
+        f"the lab PC's slow patch: 0 'dropped', but {slow.late_frames} late and "
+        f"{slow.shown_ms:.0f} ms on screen")
+rows = [good.timing_columns(), {"median_frame_ms": ""}] + [slow.timing_columns()] * 3
+s = frame_timing_summary(rows, 240.0)
+require(s["slow"] is True and s["patches"] == 4 and s["patches_slow"] == 3
+        and "SLOW" in s.get("note", ""), f"session.json flags the run: {s}")
+require(frame_timing_summary([good.timing_columns()] * 3, 240.0)["slow"] is False,
+        "and not a good one")
+require(frame_timing_summary([], 240.0)["patches"] == 0, "no patches: no crash")
+
 print("\n" + ("ALL OK" if ok else "SOME CHECKS FAILED"))
 sys.exit(0 if ok else 1)

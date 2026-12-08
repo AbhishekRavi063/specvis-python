@@ -201,6 +201,14 @@ with tempfile.TemporaryDirectory() as tmp:
             and m2["settings"]["flicker"] == fl.ON_OFF and m2["flicker_block"] == 2,
             "session.json: kind and settings")
     require(m2["block1_folder"] == str(f1), "used the Block 1 run just written")
+    t2 = read_csv(f2 / "trials.csv")
+    patch = [r for r in t2 if r["place"] != fl.CATCH]
+    require(patch and all(r["median_frame_ms"] and r["shown_ms"] and r["late_frames"] == "0"
+                          and r["real_hz"] for r in patch)
+            and m2["frame_timing"]["slow"] is False
+            and m2["frame_timing"]["patches"] == len(patch),
+            "trials.csv: frame time, time on screen, late frames and real Hz per patch; "
+            "session.json: frame_timing, not slow")
     require(all((f2 / x).exists() for x in ("trials.csv", "summary.csv", "overall.csv",
                                              "map_30Hz.png", "map_40Hz.png", "maps_all.png")),
             "trials, summary, overall and one map per frequency")

@@ -18,6 +18,7 @@ spectrum smears.
 from __future__ import annotations
 
 import abc
+import statistics
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
@@ -35,6 +36,20 @@ class Mark:
     radius_px: float
     label: str
     colour: str = "white"
+
+
+#: A frame longer than this many refreshes counts as LATE. Lab PC, 7 Dec 2026: after a
+#: PsychoPy TextStim every frame at 240 Hz took ~5.7 ms = 1.37 refreshes -- slow enough to
+#: turn 30 Hz into ~22 Hz, yet under the 1.5 refreshes that count as "dropped".
+LATE_FACTOR = 1.25
+
+#: A run whose typical patch frame is more than this fraction longer than one refresh is
+#: flagged as running slow in session.json.
+SLOW_FRACTION = 0.05
+
+#: Written next to the frame timing in session.json, so nobody mistakes it for a
+#: photodiode measurement.
+SOURCE = "software self-report (flip() times), not photodiode-validated"
 
 
 @dataclass
@@ -62,6 +77,42 @@ class PresentationReport:
         if requested_frames_per_reversal <= 0 or self.measured_refresh_hz <= 0:
             return 0.0
         return self.measured_refresh_hz / requested_frames_per_reversal
+
+    def _nominal_ms(self) -> float:
+        hz = self.measured_refresh_hz
+        return 1000.0 / hz if hz == hz and hz > 0 else float("nan")
+
+    @property
+    def median_frame_ms(self) -> float:
+        """The typical frame of this patch (ms); one refresh if the display kept up."""
+        if not self.frame_intervals_ms:
+            return self._nominal_ms()
+        return statistics.median(self.frame_intervals_ms)
+
+    @property
+    def shown_ms(self) -> float:
+        """How long the patch was really on the screen (ms), from the frame times.
+
+        The intervals run from the first flip to the last one; the last frame's own
+        length is not measured, so it is taken as the typical frame."""
+        if not self.frames_presented:
+            return 0.0
+        measured = list(self.frame_intervals_ms)[:self.frames_presented]
+        missing = self.frames_presented - len(measured)
+        return sum(measured) + missing * self.median_frame_ms
+
+    @property
+    def late_frames(self) -> int:
+        """Frames longer than LATE_FACTOR refreshes (a stricter count than dropped)."""
+        nominal = self._nominal_ms()
+        if nominal != nominal:
+            return 0
+        return sum(1 for i in self.frame_intervals_ms if i > LATE_FACTOR * nominal)
+
+    def timing_columns(self) -> dict:
+        """The trials.csv columns that make slow frames visible (7 Dec 2026)."""
+        return dict(median_frame_ms=round(self.median_frame_ms, 3),
+                    shown_ms=round(self.shown_ms, 1), late_frames=self.late_frames)
 
     def describe(self) -> str:
         return (
@@ -279,3 +330,40 @@ class NullBackend(StimulusBackend):
             return (None, None)
         key, latency = self._scripted.pop(0)
         return (key, latency) if key in keys else (None, None)
+
+
+def frame_timing_summary(rows, refresh_hz: float) -> dict:
+    """session.json's view of the frame timing over all patches of a run.
+
+    **Software self-report, not photodiode-validated:** the times are when PsychoPy's
+    flip() returned, so they show a display that runs slow (the lab PC's 5.7 ms frames
+    after text) but cannot prove what the screen itself showed. 48 frames at the lab's
+    239.96 Hz = 200.03 ms; exactly 200.000 ms is not a whole number of frames.
+
+    ``rows`` are trials.csv rows; those with a ``median_frame_ms`` are patches. The
+    refresh is the one measured when the window opened, before any text was drawn -- so a
+    display that slowed down later shows here as ``slow``, instead of moving the yardstick.
+    """
+    medians = [float(r["median_frame_ms"]) for r in rows
+               if str(r.get("median_frame_ms", "")).strip() not in ("", "nan")]
+    expected = 1000.0 / refresh_hz if refresh_hz == refresh_hz and refresh_hz > 0 else None
+    if not medians:
+        return dict(patches=0, expected_frame_ms=expected, slow=None,
+                    note="no patch frame times recorded", source=SOURCE)
+    typical = statistics.median(medians)
+    late = sum(int(float(r.get("late_frames") or 0)) for r in rows
+               if str(r.get("median_frame_ms", "")).strip() not in ("", "nan"))
+    slow_patches = (sum(1 for m in medians if m > expected * (1 + SLOW_FRACTION))
+                    if expected else None)
+    out = dict(patches=len(medians), median_frame_ms=round(typical, 3),
+               worst_patch_median_frame_ms=round(max(medians), 3),
+               expected_frame_ms=None if expected is None else round(expected, 3),
+               late_frames=late, late_limit=f"> {LATE_FACTOR} refreshes",
+               patches_slow=slow_patches,
+               slow=None if expected is None else typical > expected * (1 + SLOW_FRACTION),
+               source=SOURCE)
+    if out["slow"]:
+        out["note"] = (f"SLOW: the typical patch frame was {typical:.2f} ms, not "
+                       f"{expected:.2f} ms. Patches lasted longer and flickered slower than "
+                       "asked (see shown_ms in trials.csv).")
+    return out

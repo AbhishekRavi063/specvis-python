@@ -83,7 +83,7 @@ from ..core.flatfield import NO_FLAT_FIELD, describe as describe_flat_field
 from ..core.gabor import GaborParameters, minimum_renderable_contrast, render_brightness
 from ..core.geometry import PhysicalScreen
 from ..core.luminance import LuminanceCalibration
-from ..stimulus.backend import StimulusBackend, Texture
+from ..stimulus.backend import StimulusBackend, Texture, frame_timing_summary
 from ..threshold.base import Termination
 from ..threshold.full_threshold import FullThresholdLocation, FullThresholdSettings, to_db
 from ..threshold.updown import UpDownLocation, UpDownSettings
@@ -621,6 +621,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 left = settings.train_ms - presses[-1][1]
             t_off = time.perf_counter()
             frames, dropped, measured = 0, 0, refresh
+            timing = dict(median_frame_ms="", shown_ms="", late_frames="", real_hz="")
         else:
             orientation = track.next_orientation
             contrast = track.loc.next_level()
@@ -634,6 +635,12 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             presses = [(key, rt) for key, rt in report.keys if key in ANSWER_KEYS]
             frames, dropped = report.frames_presented, report.dropped_frames
             measured = report.measured_refresh_hz or refresh
+            timing = report.timing_columns()
+            # The rate really shown, from this train's own frames (7 Dec 2026: after a
+            # TextStim, 30 Hz ran at ~22 Hz while shown_hz still said 30).
+            med = timing["median_frame_ms"]
+            timing["real_hz"] = (round(shown_hz(k, 1000.0 / med, settings.flicker), 2)
+                                 if med and med > 0 else "")
             monitor.patch_shown(t_on, t_off)
         anticipated = any(rt < settings.anticipation_ms for _, rt in presses)
         on_time = [(key, rt) for key, rt in presses if rt >= settings.anticipation_ms]
@@ -686,7 +693,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                    staircase_patch="" if catch else track.presentations + 1,
                    second_staircase="" if catch else int(track.loc.retested),
                    measured_refresh_hz=round(measured, 3), train_frames=frames,
-                   dropped_frames=dropped, gap_ms=round(gap),
+                   dropped_frames=dropped, **timing, gap_ms=round(gap),
                    reaction_ms_from_onset="" if rt is None else round(rt),
                    gaze_max_deg="", gaze_valid_pct="", counts=1, note=" ".join(notes))
         if watching and not catch:
@@ -1014,6 +1021,7 @@ def write_outputs(outcome: FlickerOutcome, directory: pathlib.Path,
                 settings=dataclasses.asdict(s),
                 places=[dataclasses.asdict(p) for p in s.places()],
                 measured_refresh_hz=round(outcome.refresh_hz, 3), rates=outcome.rates,
+                frame_timing=frame_timing_summary(outcome.rows, outcome.refresh_hz),
                 background_cd_m2=round(outcome.background_cd_m2, 3),
                 contrast_range=outcome.contrast_range,
                 calibration=dict(source=outcome.calibration_source,

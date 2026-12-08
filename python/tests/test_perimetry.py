@@ -109,6 +109,13 @@ with tempfile.TemporaryDirectory() as tmp:
     meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     require(meta["calibration"]["calibrated"] is False and "checks" in meta,
             "session.json records calibration and checks")
+    trials = list(csv.DictReader((folder / "trials.csv").open(encoding="utf-8")))
+    timed = [r for r in trials if r["median_frame_ms"]]
+    require(timed and all(r["shown_ms"] and r["late_frames"] == "0" for r in timed)
+            and meta["frame_timing"]["patches"] == len(timed)
+            and meta["frame_timing"]["slow"] is False,
+            f"frame time and time on screen per patch ({len(timed)} of {len(trials)} rows); "
+            "session.json: frame_timing, not slow")
 require(len(results_marks(out)) == len(out.points) + len(out.dropped_points),
         "on-screen map: one mark per point, plus the blind-spot points")
 
