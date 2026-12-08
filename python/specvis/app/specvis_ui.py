@@ -41,7 +41,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit,
                              QProgressBar, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QTableWidget,
                              QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
-from ..core.flatfield import FlatFieldMap, FlatFieldStore
+from ..core.flatfield import FlatFieldMap, FlatFieldStore, gain as flat_gain, new_map_id
 from ..core.gabor import GaborParameters, minimum_renderable_contrast, render_brightness
 from ..core.luminance import MEASUREMENT_POINTS, LuminanceCalibration
 from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, FAILURE_REASONS, FULL,
@@ -1253,6 +1253,252 @@ class DistributionDialog(QDialog):
 # The main window
 # ------------------------------------------------------------------------------
 
+# -- flat-field map made in the app (8 Dec 2026: IIT Jodhpur, any meter) ------------------
+
+METER_TYPED = "Another meter: I read it and type the values"
+METER_COLORCAL = "ColorCAL: the app reads it by itself"
+METER_TABLE = "Already measured: type the 9 values into a table"
+
+#: The 9 places as they sit on the screen (seen from the front), row by row.
+PLACE_GRID = (("top-left", "top", "top-right"), ("left", "centre", "right"),
+              ("bottom-left", "bottom", "bottom-right"))
+
+
+class FlatFieldNewDialog(QDialog):
+    """What to measure for a new flat-field map. The measuring itself runs on the
+    stimulus screen (tools/screen_uniformity.py), the same 9 rings as the lab's map."""
+
+    def __init__(self, parent, grey_text: str):
+        super().__init__(parent)
+        self.setWindowTitle("New flat-field map")
+        self.setMinimumWidth(640)
+        form = QFormLayout(self)
+        form.addRow(_label(
+            "The stimulus screen shows a red ring at 9 places, one at a time, on the test's "
+            "own background grey. At each ring: put the meter flat on the cross, press "
+            "ENTER (the ring disappears), read the meter, press ENTER again, type the "
+            "value, ENTER. Then the next place. Each round the meter is lifted and placed "
+            "again; the map is the mean of the rounds. Room dark; monitor warmed up "
+            "and set as for the test.", "note"))
+        form.addRow("Background", _readonly(grey_text))
+        self.f_meter = QComboBox()
+        self.f_meter.addItems([METER_TYPED, METER_COLORCAL, METER_TABLE])
+        form.addRow("Meter", self.f_meter)
+        self.f_name = QLineEdit()
+        self.f_name.setPlaceholderText("e.g. Jodhpur monitor 9 Dec")
+        form.addRow("Map name", self.f_name)
+        self.f_monitor = QLineEdit()
+        self.f_monitor.setPlaceholderText("e.g. the monitor's model")
+        form.addRow("Monitor", self.f_monitor)
+        self.f_note = QLineEdit()
+        self.f_note.setPlaceholderText("monitor settings, meter, room, e.g. Brightness 20; "
+                                       "SIGMA 101 converted to cd/m2")
+        form.addRow("Notes", self.f_note)
+        self.f_rounds = QSpinBox()
+        self.f_rounds.setRange(1, 5)
+        self.f_rounds.setValue(3)
+        form.addRow("Rounds", self.f_rounds)
+        self.f_strength = _spin(10.0, 100.0, 80.0, 5.0, 0, "%")
+        self.f_strength.setToolTip("How much of the measured darkening is corrected. 80 % "
+                                   "is what the lab's own map uses.")
+        form.addRow("Strength", self.f_strength)
+        form.addRow(_label("Type every reading in the same unit (cd/m2). Only each place's "
+                           "ratio to the centre is used.", "note"))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                                   QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Start measuring")
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _accept(self) -> None:
+        if not self.f_name.text().strip():
+            QMessageBox.warning(self, "New flat-field map", "Give the map a name.")
+            return
+        self.accept()
+
+    def values(self) -> dict:
+        return dict(typed=self.f_meter.currentText() == METER_TYPED,
+                    table=self.f_meter.currentText() == METER_TABLE,
+                    name=self.f_name.text().strip(), monitor=self.f_monitor.text().strip(),
+                    note=self.f_note.text().strip(), rounds=self.f_rounds.value(),
+                    strength=self.f_strength.value() / 100.0)
+
+
+class FlatFieldValuesDialog(QDialog):
+    """Readings already taken (e.g. written on paper) typed into a 3 x 3 table per round,
+    laid out as the places sit on the screen. Each round is compared with its own centre,
+    then the rounds are averaged -- the same as measuring with the rings."""
+
+    def __init__(self, parent, rounds: int):
+        super().__init__(parent)
+        self.setWindowTitle("New flat-field map: type the readings")
+        self.setMinimumWidth(560)
+        v = QVBoxLayout(self)
+        v.addWidget(_label(
+            "Type each reading where that place is on the screen, as seen from the front "
+            "(top-left in the top-left box). Use one unit for all of them; only each "
+            "place's ratio to the centre is used. Leave a whole round at 0 if it was not "
+            "measured. The places are the app's 9 ring places (Step 2: New with a meter "
+            "shows them)."))
+        self.tabs = QTabWidget()
+        self.boxes: List[dict] = []
+        for r in range(rounds):
+            page = QWidget()
+            grid = QGridLayout(page)
+            boxes = {}
+            for i, row in enumerate(PLACE_GRID):
+                for j, place in enumerate(row):
+                    cell = QVBoxLayout()
+                    cell.addWidget(QLabel(place))
+                    box = _spin(0.0, 100000.0, 0.0, 0.1, 2)
+                    boxes[place] = box
+                    cell.addWidget(box)
+                    grid.addLayout(cell, i, j)
+            self.boxes.append(boxes)
+            self.tabs.addTab(page, f"Round {r + 1}")
+        v.addWidget(self.tabs)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                                   QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        v.addWidget(buttons)
+
+    def rounds(self) -> List[dict]:
+        """The complete rounds: {place: value}; a round with any 0 is left out."""
+        out = []
+        for boxes in self.boxes:
+            vals = {p: b.value() for p, b in boxes.items()}
+            if all(x > 0 for x in vals.values()):
+                out.append(vals)
+        return out
+
+    def _accept(self) -> None:
+        partial = [i + 1 for i, boxes in enumerate(self.boxes)
+                   if any(b.value() > 0 for b in boxes.values())
+                   and not all(b.value() > 0 for b in boxes.values())]
+        if partial:
+            QMessageBox.warning(self, "Readings", "Round " + ", ".join(map(str, partial)) +
+                                " is incomplete: fill all 9 places, or set all to 0.")
+            return
+        if not self.rounds():
+            QMessageBox.warning(self, "Readings", "Type at least one complete round.")
+            return
+        self.accept()
+
+    def result(self) -> dict:
+        """Shaped like the measuring tool's result, so the same Save step follows."""
+        from ..core import flatfield as ff_core, photometry
+        fx, fy = photometry.place_fractions()
+        done = self.rounds()
+        per_round = []
+        for vals in done:
+            pct = ff_core.pct_vs_centre(vals)
+            per_round.append({p: (*photometry.place_offset(p, fx, fy), pct[p]) for p in vals})
+        places, notes = ff_core.combine_rounds(per_round)
+        return dict(rounds_planned=len(self.boxes), rounds_done=len(done), stopped=False,
+                    typed=True, unit="as typed", average="mean", readings=done,
+                    places=places, notes=notes, grey="as measured", screen={}, csvs=[],
+                    entered="table")
+
+
+def _table(headers: List[str], rows: List[List[str]]) -> QTableWidget:
+    t = QTableWidget(len(rows), len(headers))
+    t.setHorizontalHeaderLabels(headers)
+    t.verticalHeader().setVisible(False)
+    t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    for r, row in enumerate(rows):
+        for c, text in enumerate(row):
+            item = QTableWidgetItem(text)
+            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            t.setItem(r, c, item)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    t.setMinimumWidth(720)
+    t.setMinimumHeight(330)
+    return t
+
+
+def _pct(v) -> str:
+    return "" if v is None else f"{v:+.1f} %"
+
+
+class FlatFieldMeasuredDialog(QDialog):
+    """The rounds just measured, the mean per place, and Save / Discard."""
+
+    def __init__(self, parent, result: dict, strength: float):
+        super().__init__(parent)
+        self.setWindowTitle("New flat-field map: measured")
+        v = QVBoxLayout(self)
+        n, done = result.get("rounds_planned", 0), result.get("rounds_done", 0)
+        v.addWidget(_label(
+            f"{done} of {n} rounds measured (grey {result.get('grey')}). Each place is "
+            "shown as % against the centre of the same round; the map uses the mean. "
+            f"'Lift' is how much brighter the app will draw that place at strength "
+            f"{100 * strength:.0f} %."))
+        headers = ["place"] + [f"round {i}" for i in range(1, done + 1)] + \
+            ["mean", "range", "lift"]
+        rows = []
+        for p in result.get("places", []):
+            lift = 100.0 * (float(flat_gain(p["pct"], strength)) - 1.0)
+            rows.append([p["place"]] + [_pct(x) for x in p.get("values", [])] +
+                        [_pct(p["pct"]), f"{p.get('range_pct', 0):.1f}", _pct(lift)])
+        v.addWidget(_table(headers, rows))
+        notes = list(result.get("notes", []))
+        if done < n:
+            notes.insert(0, f"Only {done} of {n} rounds were finished. You can still save "
+                            "this map, or discard it and measure again.")
+        wide = [p["place"] for p in result.get("places", []) if p.get("range_pct", 0) > 5]
+        if wide:
+            notes.append("Rounds differ by more than 5 % points at: " + ", ".join(wide) +
+                         ". Probably the meter was placed differently; measuring again is "
+                         "worth it. (5 % is our suggestion, not a published limit.)")
+        if notes:
+            v.addWidget(_label("\n".join(notes), "note"))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
+                                   QDialogButtonBox.StandardButton.Discard)
+        buttons.accepted.connect(self.accept)
+        buttons.button(QDialogButtonBox.StandardButton.Discard).clicked.connect(self.reject)
+        v.addWidget(buttons)
+
+
+class FlatFieldCheckDialog(QDialog):
+    """A check's result: with the correction on, how even is the screen now?"""
+
+    def __init__(self, parent, result: dict):
+        super().__init__(parent)
+        self.setWindowTitle("Flat-field check")
+        v = QVBoxLayout(self)
+        rows_in = result.get("rows", [])
+        if result.get("kind") == "typed":
+            v.addWidget(_label(
+                f"Map '{result.get('map')}', correction ON. Each place as % against the "
+                "centre. 'Before' = the map (correction off); 'after' = what you measured "
+                "now; 'expected' = what the correction should leave. 0 % everywhere would "
+                "be a perfectly even screen; a small leftover is normal, because placing "
+                "the meter again changes readings too."))
+            rows = [[r["place"], _pct(r.get("before_pct")), _pct(r.get("after_pct")),
+                     _pct(r.get("expected_after_pct"))] for r in rows_in]
+            v.addWidget(_table(["place", "before", "after", "expected"], rows))
+            if rows_in:
+                v.addWidget(_label(
+                    f"Largest difference from the centre: {result.get('largest_before_pct', 0):.1f} % "
+                    f"before, {result.get('largest_after_pct', 0):.1f} % with the correction on."))
+        else:
+            v.addWidget(_label(f"Map '{result.get('map')}', ColorCAL A/B check: the lift "
+                               "measured (corrected vs plain, meter not moved) against the "
+                               "lift planned."))
+            rows = [[r["place"], _pct(r.get("measured_lift_pct")),
+                     _pct(r.get("planned_lift_pct")), _pct(r.get("difference_pct"))]
+                    for r in rows_in]
+            v.addWidget(_table(["place", "measured", "planned", "difference"], rows))
+        if result.get("stopped"):
+            v.addWidget(_label("Stopped early: not every place was measured.", "note"))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.reject)
+        v.addWidget(buttons)
+
+
 class SpecvisWindow(QMainWindow):
     def __init__(self, perimetry_dir: pathlib.Path = store.PERIMETRY_DIR,
                  participants_file: pathlib.Path = store.PARTICIPANTS_FILE,
@@ -1522,8 +1768,16 @@ class SpecvisWindow(QMainWindow):
         choose.setToolTip("Screen evenness correction: the background is drawn slightly "
                           "brighter where the screen is dimmer (its own map, from python/"
                           "specvis.sh flatfield). Off unless chosen. Needs a measured scale.")
-        self.f_flat_field = _fixed(_readonly(), 330, 40)
-        v.addLayout(_row([_lab("Flat-field map", 250, 40, 20), choose, self.f_flat_field]))
+        self.b_flat_new = _fixed(_button("New", self.flat_field_new), 100, 40)
+        self.b_flat_new.setToolTip("Measure this screen at 9 places, with the ColorCAL or "
+                                   "any other meter (type the readings), and save a map")
+        self.b_flat_check = _fixed(_button("Check", self.flat_field_check), 100, 40)
+        self.b_flat_check.setToolTip("Measure the 9 places again with the chosen map ON: "
+                                     "how even is the screen now?")
+        v.addLayout(_row([_lab("Flat-field map", 250, 40, 20), choose, self.b_flat_new,
+                          self.b_flat_check]))
+        self.f_flat_field = _fixed(_readonly(), 430, 40)
+        v.addLayout(_row([_lab("Map in use", 250, 40, 20), self.f_flat_field]))
         v.addStretch(1)
         return page
 
@@ -1570,6 +1824,150 @@ class SpecvisWindow(QMainWindow):
             i = items.index(item)
             self.flat_field_id = maps[i - 1].id if i else None
             self._refresh()
+
+    # -- flat-field map made in the app (8 Dec 2026) ----------------------------------------
+
+    def _flat_field_ready(self, what: str) -> Optional[tuple]:
+        """(scale, background cd/m2, brightness) for measuring, or None after saying why."""
+        if self.process is not None:
+            QMessageBox.information(self, what, "Wait until the running test or tool ends.")
+            return None
+        if self.settings.screen_width_mm <= 0:
+            QMessageBox.information(self, what, "Enter the screen width first.")
+            return None
+        scale = self.current_scale()
+        if scale is None or not scale.calibration().calibrated:
+            QMessageBox.information(self, what, "Choose the screen's measured luminance "
+                                    "scale first (Stimulus scale: New or Existing). The "
+                                    "map is measured on the test's own background grey.")
+            return None
+        mean, brightness = background_for(self.settings, scale.calibration())
+        return scale, mean, brightness
+
+    def flat_field_new(self) -> None:
+        ready = self._flat_field_ready("New flat-field map")
+        if ready is None:
+            return
+        scale, mean, brightness = ready
+        level = int(round(brightness * 255))
+        d = FlatFieldNewDialog(self, f"{mean:.2f} cd/m2 = grey {level} by scale "
+                                     f"'{scale.name}'")
+        if not d.exec():
+            return
+        want = d.values()
+        if want["table"]:
+            t = FlatFieldValuesDialog(self, want["rounds"])
+            if t.exec():
+                self._flat_field_from_result(t.result(), want, scale)
+            return
+        result_path = self._job_dir / "flatfield_new.json"
+        if result_path.exists():
+            result_path.unlink()
+        args = ["--grey", str(level), "--rounds", str(want["rounds"]),
+                "--screen", str(max(0, self.f_screen.currentIndex())),
+                "--width-mm", f"{self.settings.screen_width_mm:g}",
+                "--label", want["monitor"] or want["name"], "--note", want["note"],
+                "--result-json", str(result_path)]
+        if want["typed"]:
+            args.append("--typed")
+        self.status.setText("Measuring the screen for a flat-field map on the stimulus "
+                            "screen ...")
+        self._launch_tool("screen_uniformity.py", args,
+                          lambda code: self._flat_field_measured(result_path, want, scale))
+
+    def _flat_field_measured(self, result_path: pathlib.Path, want: dict, scale) -> None:
+        try:
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.status.setText("The measuring ended without a result (see the log).")
+            return
+        self._flat_field_from_result(result, want, scale)
+
+    def _flat_field_from_result(self, result: dict, want: dict, scale) -> None:
+        if not result.get("places"):
+            self.status.setText("No round was finished: no map made.")
+            QMessageBox.information(self, "New flat-field map",
+                                    "No round was finished, so no map was made.")
+            return
+        d = FlatFieldMeasuredDialog(self, result, want["strength"])
+        if not d.exec():
+            self.status.setText("Flat-field measurement discarded.")
+            return
+        meter = ("values typed into a table" if result.get("entered") == "table" else
+                 "typed readings" if result.get("typed") else "ColorCAL")
+        note = "; ".join(x for x in (want["note"], f"meter: {meter}",
+                                     f"{result.get('rounds_done')} rounds, "
+                                     f"{result.get('average', 'mean')}",
+                                     f"scale '{scale.name}'") if x)
+        m = FlatFieldMap(id=new_map_id(), name=want["name"], places=result["places"],
+                         monitor=want["monitor"], note=note, screen=result.get("screen", {}),
+                         strength=want["strength"],
+                         sources=[pathlib.Path(c).name for c in result.get("csvs", [])])
+        try:
+            self.flat_maps.put(m)
+        except ValueError as e:
+            QMessageBox.warning(self, "New flat-field map", f"This map can't be used: {e}")
+            return
+        self.flat_field_id = m.id
+        self.status.setText(f"Flat-field map '{m.name}' saved and chosen. Check it next "
+                            "(Step 2: Check).")
+        self._refresh()
+
+    def flat_field_check(self) -> None:
+        fmap = self.current_flat_field()
+        if fmap is None:
+            QMessageBox.information(self, "Flat-field check", "Choose a flat-field map first.")
+            return
+        ready = self._flat_field_ready("Flat-field check")
+        if ready is None:
+            return
+        scale, mean, _ = ready
+        item, ok = QInputDialog.getItem(self, "Flat-field check",
+                                        f"Check '{fmap.name}' with the correction ON. "
+                                        "Which meter?", [METER_TYPED, METER_COLORCAL], 0, False)
+        if not ok:
+            return
+        result_path = self._job_dir / "flatfield_check.json"
+        if result_path.exists():
+            result_path.unlink()
+        args = ["--check", fmap.id, "--scale", scale.id, "--cd", f"{mean:.6g}",
+                "--screen", str(max(0, self.f_screen.currentIndex())),
+                "--width-mm", f"{self.settings.screen_width_mm:g}",
+                "--result-json", str(result_path)]
+        if item == METER_TYPED:
+            args.append("--typed")
+        self.status.setText(f"Checking flat-field map '{fmap.name}' on the stimulus "
+                            "screen ...")
+
+        def done(code: int) -> None:
+            try:
+                result = json.loads(result_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self.status.setText("The check ended without a result (see the log).")
+                return
+            self.status.setText(f"Flat-field check of '{fmap.name}' done.")
+            FlatFieldCheckDialog(self, result).exec()
+
+        self._launch_tool("flatfield.py", args, done)
+
+    def _launch_tool(self, script: str, args: List[str], on_done: Callable[[int], None]
+                     ) -> None:
+        """Run a measuring tool (python/tools) on the stimulus screen. Tests replace this."""
+        proc = QProcess(self)
+        proc.setWorkingDirectory(str(PYTHON_DIR))
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        proc.readyReadStandardOutput.connect(lambda: self.log.appendPlainText(
+            bytes(proc.readAllStandardOutput()).decode(errors="replace").rstrip()))
+
+        def finished(code, _status):
+            self.process = None
+            self._refresh()
+            on_done(code)
+
+        proc.finished.connect(finished)
+        self.process = proc
+        self._refresh()
+        proc.start(sys.executable, [str(PYTHON_DIR / "tools" / script)] + list(args))
 
     def current_scale(self) -> Optional[store.LuminanceScale]:
         return self.scales.get(self.scale_id) if self.scale_id else None

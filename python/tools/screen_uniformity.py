@@ -4,6 +4,13 @@ A red ring with a cross shows where to put the meter. No calibration is made.
 
     python\\specvis.bat uniformity --label BenQ_XL2546K --note "Brightness 20, DyAc off" --auto-zero
     python/specvis.sh uniformity --simulate --windowed           # try it without a meter
+    python\\specvis.bat uniformity --typed --rounds 3 --grey 87     # any other meter: type it
+
+Any other meter (--typed, 8 Dec 2026, IIT Jodhpur): the same rings; at each one the
+operator reads their own meter and types the value. Use ONE unit for all places (only the
+ratios to the centre are used). --rounds 3: the 9 places three times, the meter lifted
+and placed again each round; the map is the mean per place (each round against its own
+centre). The app's Step 2 "New" button runs exactly this.
 
 When: after any change to the monitor's settings, and before each site's sessions (IIT
 Kanpur and Jodhpur run it the same way, so their monitors can be compared). Time: about
@@ -38,7 +45,7 @@ PY = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(PY), str(PY / "tools")]
 
 from specvis.core import photometry  # noqa: E402
-from uniformity_targets import PsychoUI, measure_places  # noqa: E402
+from uniformity_targets import PsychoUI, measure_places, type_places  # noqa: E402
 
 OUT_DIR = PY / "output" / "uniformity"
 LIMIT_PCT = 10.0            # our suggestion: within +/-10 % of the centre is "even enough"
@@ -67,6 +74,16 @@ def parse_args(argv=None):
     ap.add_argument("--places", default=",".join(photometry.PLACES),
                     help="places to measure, in order (default all 9)")
     ap.add_argument("--repeats", type=int, default=3, help="readings per place")
+    ap.add_argument("--typed", action="store_true",
+                    help="no ColorCAL: read any meter and type each value in")
+    ap.add_argument("--unit", default="cd/m2", help="--typed: the unit shown and recorded")
+    ap.add_argument("--rounds", type=int, default=1,
+                    help="measure all places this many times, the meter placed again "
+                         "each time (default 1)")
+    ap.add_argument("--average", default="mean", choices=("mean", "median"),
+                    help="how the rounds are combined per place (default mean)")
+    ap.add_argument("--result-json", default=None,
+                    help="also write the rounds and the combined places here (the app)")
     ap.add_argument("--settle", type=float, default=1.5, help="seconds before reading")
     ap.add_argument("--width-mm", type=float, default=default_w,
                     help=f"screen width in mm (default {default_w}, the app's setting)")
@@ -97,6 +114,10 @@ def parse_args(argv=None):
             ap.error(str(e))
     if "centre" not in args.places:
         ap.error("--places must include centre (everything is compared with it)")
+    if not 1 <= args.rounds <= 10:
+        ap.error("--rounds must be 1 to 10")
+    if args.typed and (args.simulate or args.auto_zero):
+        ap.error("--typed uses no ColorCAL: leave out --simulate and --auto-zero")
     return args
 
 
@@ -144,14 +165,15 @@ def report(readings, fx, fy, w_mm, h_mm, log=print):
 
 def write_outputs(stem: pathlib.Path, rows, info: dict) -> None:
     stem.parent.mkdir(parents=True, exist_ok=True)
-    with open(f"{stem}.csv", "w", newline="") as f:
+    with open(f"{stem}.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["place", "x_frac", "y_frac", "cd_m2", "min", "max", "sd", "pct_vs_centre"])
         for r in rows:
             w.writerow([r["place"], r["x_frac"], r["y_frac"], round(r["cd_m2"], 4),
                         round(r["min"], 4), round(r["max"], 4), round(r["sd"], 4),
                         round(r["pct_vs_centre"], 2)])
-    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n")
+    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n",
+                                                   encoding="utf-8")
 
 
 def grid_spots_mm(grid: str, distance_mm: float, eye: str):
@@ -209,8 +231,13 @@ def draw_figure(stem, rows, w_mm, h_mm, title, spots=None) -> list:
     return lines
 
 
-def run(args, meter, ui, screen_info: dict, log=print) -> int:
-    """Measure, then print and save. ``ui`` draws the targets (PsychoUI, or a test fake)."""
+def run(args, meter, ui, screen_info: dict, log=print, out: dict = None, prefix: str = "",
+        round_tag: str = "") -> int:
+    """Measure, then print and save. ``ui`` draws the targets (PsychoUI, or a test fake).
+    ``out`` (if given) receives what was measured, for run_rounds."""
+    typed = bool(getattr(args, "typed", False))
+    unit = getattr(args, "unit", "cd/m2") if typed else "cd/m2"
+    out = {} if out is None else out
     level, how = grey_for(args)
     w_px, h_px = ui.size
     w_mm = args.width_mm
@@ -225,18 +252,26 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
         f"{w_px:.0f} x {h_px:.0f} px; places {100 * fx:.1f} % / {100 * fy:.1f} % from the "
         "centre", flush=True)
 
-    readings, stopped = measure_places(ui, meter, args.places, fx, fy, level,
-                                       repeats=args.repeats, settle_s=args.settle, log=log)
+    if typed:
+        readings, stopped = type_places(ui, args.places, fx, fy, level, prefix=prefix,
+                                        unit=unit, log=log)
+    else:
+        readings, stopped = measure_places(ui, meter, args.places, fx, fy, level,
+                                           repeats=args.repeats, settle_s=args.settle,
+                                           log=log)
+    out.update(readings=readings, stopped=stopped, grey=level, fx=fx, fy=fy)
 
     label = safe_label(args.label)
-    stem = OUT_DIR / f"uniformity_{label}_grey{level}_{time.strftime('%Y%m%d_%H%M%S')}"
+    stem = OUT_DIR / (f"uniformity_{label}_grey{level}_{time.strftime('%Y%m%d_%H%M%S')}"
+                      + round_tag)
     if stopped:
         stem = pathlib.Path(f"{stem}_PARTIAL")
     info = dict(label=args.label, note=args.note, grey=level, grey_chosen_by=how,
                 screen=dict(width_mm=round(w_mm, 1), height_mm=round(h_mm, 1),
                             width_px=int(w_px), height_px=int(h_px), **screen_info),
-                meter_serial=str(getattr(meter, "serial", "")),
-                simulated=bool(args.simulate), repeats=args.repeats,
+                meter_serial="typed" if typed else str(getattr(meter, "serial", "")),
+                typed=typed, unit=unit,
+                simulated=bool(args.simulate), repeats=1 if typed else args.repeats,
                 place_fractions=dict(x=round(fx, 4), y=round(fy, 4)),
                 inset_mm=args.inset_mm, places_planned=args.places,
                 created=time.strftime("%Y-%m-%d %H:%M:%S"), stopped_early=stopped)
@@ -245,13 +280,15 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
         if readings:
             info["readings"] = readings
             stem.parent.mkdir(parents=True, exist_ok=True)
-            pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n")
+            pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n",
+                                                           encoding="utf-8")
             log(f"Stopped before the centre was measured; readings saved in {stem}_summary.json")
         else:
             log("Stopped; nothing measured.")
         return 1
 
     rows, centre, worst = report(readings, fx, fy, w_mm, h_mm)
+    out.update(rows=rows, screen=info["screen"])
     notes = photometry.uniformity_warnings({r["place"]: r["cd_m2"] for r in rows}, readings)
     info.update(centre_cd_m2=round(centre, 4), largest_difference_pct=round(worst, 2),
                 within_10_pct=worst <= LIMIT_PCT, checks=notes,
@@ -262,7 +299,7 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
 
     log(f"\n=== {args.label or 'screen'}: {how}{'  (SIMULATED)' if args.simulate else ''}"
         f"{'  STOPPED EARLY' if stopped else ''} ===")
-    log(f"{'place':13s} {'cd/m2':>8s}  {'vs centre':>9s}")
+    log(f"{'place':13s} {unit:>8s}  {'vs centre':>9s}")
     for r in rows:
         log(f"{r['place']:13s} {r['cd_m2']:8.3f}  {r['pct_vs_centre']:+8.1f} %")
     log(f"\nLargest difference from the centre: {worst:.1f} %  ->  "
@@ -284,8 +321,57 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
             info["grid_estimate"] = line
         info["figure"] = f"{stem.name}.png"
     write_outputs(stem, rows, info)
+    out["csv"] = f"{stem}.csv"
     log(f"Saved {stem}.csv and {stem.name}_summary.json")
     return 1 if stopped else 0
+
+
+def run_rounds(args, meter, ui, screen_info: dict, log=print) -> int:
+    """All places ``args.rounds`` times (the meter lifted and placed again each round),
+    then the rounds combined per place (mean by default; each round against its own
+    centre). Writes --result-json for the app. 0 = every round complete."""
+    from specvis.core import flatfield
+    n = args.rounds
+    done = []
+    stopped = False
+    for r in range(1, n + 1):
+        prefix = "" if n == 1 else (f"ROUND {r} of {n}. " + (
+            "Lift the meter and place it again at every place.\n" if r > 1 else ""))
+        if n > 1:
+            log(f"\n--- round {r} of {n} ---", flush=True)
+        out = {}
+        rc = run(args, meter, ui, screen_info, log=log, out=out, prefix=prefix,
+                 round_tag="" if n == 1 else f"_round{r}of{n}")
+        if rc != 0 or out.get("stopped") or "rows" not in out:
+            stopped = True
+            break
+        done.append(out)
+    result = dict(rounds_planned=n, rounds_done=len(done), stopped=stopped,
+                  typed=bool(args.typed), unit=args.unit if args.typed else "cd/m2",
+                  average=args.average, label=args.label, note=args.note,
+                  created=time.strftime("%Y-%m-%d %H:%M:%S"))
+    if done:
+        result.update(grey=done[0]["grey"], screen=done[0]["screen"],
+                      csvs=[d["csv"] for d in done],
+                      readings=[{p: statistics.mean(v) for p, v in d["readings"].items()}
+                                for d in done])
+        places, notes = flatfield.combine_rounds(
+            [{row["place"]: (row["x_frac"], row["y_frac"], row["pct_vs_centre"])
+              for row in d["rows"]} for d in done], how=args.average)
+        result.update(places=places, notes=notes)
+        if n > 1:
+            log(f"\n=== {len(done)} of {n} rounds: the {args.average} per place ===")
+            log(f"{'place':13s} {'vs centre':>9s}  {'rounds':>24s}  range")
+            for p in places:
+                vals = ", ".join(f"{v:+.1f}" for v in p["values"])
+                log(f"{p['place']:13s} {p['pct']:+8.1f} %  {vals:>24s}  {p['range_pct']:.1f}")
+            for note in notes:
+                log("NOTE:", note)
+    if args.result_json:
+        path = pathlib.Path(args.result_json)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return 0 if len(done) == n else 1
 
 
 def main(argv=None) -> int:
@@ -295,9 +381,14 @@ def main(argv=None) -> int:
     grey_for(args)                                   # a bad --cd stops before the meter
     print(f"This opens on screen {args.screen}. If the monitor you want to test is not the "
           "main display, use --screen or make it the main display in Windows.")
-    meter = SimulatedMeter() if args.simulate else ColorCalMeter(args.port)
+    if args.typed:
+        meter = None
+        print("Typed readings: read your own meter at each ring and type the value "
+              f"({args.unit}).")
+    else:
+        meter = SimulatedMeter() if args.simulate else ColorCalMeter(args.port)
     _keep_screen_awake(True)
-    if args.auto_zero or getattr(meter, "needs_zero", False):
+    if meter is not None and (args.auto_zero or getattr(meter, "needs_zero", False)):
         auto_zero(meter, args.warmup_min, simulated=args.simulate)
 
     from psychopy import visual
@@ -310,9 +401,9 @@ def main(argv=None) -> int:
         rate = None
     ui = PsychoUI(win, args.width_mm, args.ring_mm, on_black=args.rings_on_black)
     try:
-        return run(args, meter, ui,
-                   dict(screen_index=args.screen,
-                        refresh_hz=round(rate, 2) if rate else None))
+        return run_rounds(args, meter, ui,
+                          dict(screen_index=args.screen,
+                               refresh_hz=round(rate, 2) if rate else None))
     finally:
         try:
             win.close()

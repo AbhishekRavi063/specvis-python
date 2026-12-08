@@ -167,30 +167,97 @@ class FlatFieldStore:
         tmp.replace(self.path)
 
 
-def places_from_csvs(paths: Sequence[pathlib.Path]) -> tuple:
+def places_from_csvs(paths: Sequence[pathlib.Path], how: str = "median") -> tuple:
     """Places from one or more uniformity CSVs (place, x_frac, y_frac, pct_vs_centre):
-    the median per place over the files. Returns (places, notes)."""
+    the median (or mean) per place over the files. Returns (places, notes)."""
     import csv
-    import statistics
-    per: Dict[str, dict] = {}
+    rounds = []
     for path in paths:
-        with open(path, newline="") as f:
-            for row in csv.DictReader(f):
-                d = per.setdefault(row["place"], dict(x=float(row["x_frac"]),
-                                                      y=float(row["y_frac"]), pct=[]))
-                d["pct"].append(float(row["pct_vs_centre"]))
-    notes = []
-    places = []
+        with open(path, newline="", encoding="utf-8") as f:
+            rounds.append({row["place"]: (float(row["x_frac"]), float(row["y_frac"]),
+                                          float(row["pct_vs_centre"]))
+                           for row in csv.DictReader(f)})
+    if not any("centre" in r for r in rounds):
+        raise ValueError("the CSVs have no centre")
+    return combine_rounds(rounds, how, what="files")
+
+
+def pct_vs_centre(readings: Dict[str, float]) -> Dict[str, float]:
+    """One round's readings (any unit, as long as it is the same for all places) as %
+    against that round's own centre reading: only the ratios matter for the map."""
+    centre = float(readings.get("centre") or 0.0)
+    if centre <= 0:
+        raise ValueError("a positive centre reading is needed")
+    return {p: 100.0 * (float(v) - centre) / centre for p, v in readings.items()}
+
+
+def combine_rounds(rounds: Sequence[Dict[str, tuple]], how: str = "mean",
+                   what: str = "rounds") -> tuple:
+    """Several rounds of the 9 places -> one map. Each round is {place: (x_frac, y_frac,
+    pct vs that round's centre)}; the meter is placed again in every round, so each round
+    is compared with its own centre first, then the rounds are combined per place by
+    their mean (or median). Returns (places, notes); each place also keeps its rounds'
+    values and their range, so a badly placed reading can be seen."""
+    import statistics
+    if how not in ("mean", "median"):
+        raise ValueError("how must be 'mean' or 'median'")
+    per: Dict[str, dict] = {}
+    for r in rounds:
+        for place, (x, y, pct) in r.items():
+            d = per.setdefault(place, dict(x=float(x), y=float(y), pct=[]))
+            d["pct"].append(float(pct))
+    if "centre" not in per:
+        raise ValueError(f"the {what} have no centre")
+    combine = statistics.mean if how == "mean" else statistics.median
+    notes, places = [], []
     for place in [p for p in photometry.PLACES if p in per] + \
             [p for p in per if p not in photometry.PLACES]:
         d = per[place]
-        if len(d["pct"]) != len(paths):
-            notes.append(f"{place}: in {len(d['pct'])} of {len(paths)} files")
+        if len(d["pct"]) != len(rounds):
+            notes.append(f"{place}: in {len(d['pct'])} of {len(rounds)} {what}")
         places.append(dict(place=place, x_frac=round(d["x"], 4), y_frac=round(d["y"], 4),
-                           pct=round(statistics.median(d["pct"]), 3), n=len(d["pct"])))
-    if "centre" not in per:
-        raise ValueError("the CSVs have no centre")
+                           pct=round(combine(d["pct"]), 3), n=len(d["pct"]),
+                           values=[round(v, 3) for v in d["pct"]],
+                           range_pct=round(max(d["pct"]) - min(d["pct"]), 3)))
     return places, notes
+
+
+def expected_after(ff: "FlatField", place: str, before_pct: float, fx: float, fy: float
+                   ) -> float:
+    """What a place should read, in % against the centre, once the correction is on:
+    its own darkening times the lift the corrected screen really has there (after 8-bit
+    rounding and dithering), against the centre's lift. 0 = perfectly even."""
+    w, h = ff.size
+
+    def lift(p):
+        x, y = photometry.place_offset(p, fx, fy)
+        c, r = (x + 0.5) * w, (0.5 - y) * h
+        half = 12
+        rr, cc = int(round(r)), int(round(c))
+        block = ff.background_levels()[max(0, rr - half):min(h, rr + half + 1),
+                                       max(0, cc - half):min(w, cc + half + 1)]
+        lum = np.asarray(ff.calibration.luminance_at(block / 255.0 * 100.0), dtype=float)
+        return float(lum.mean()) / ff.background_cd_m2
+
+    return 100.0 * ((1.0 + before_pct / 100.0) * lift(place) / lift("centre") - 1.0)
+
+
+def check_rows(ff: "FlatField", readings: Dict[str, float], fx: float, fy: float
+               ) -> List[dict]:
+    """A check with the correction ON: each place's reading as % against the centre
+    ('after'), next to the map's own value ('before', correction off) and what the
+    correction should leave ('expected'). Readings in any one unit."""
+    after = pct_vs_centre(readings)
+    before = {p["place"]: float(p["pct"]) for p in ff.map.places}
+    rows = []
+    for place, value in readings.items():
+        b = before.get(place)
+        exp = expected_after(ff, place, b, fx, fy) if b is not None else None
+        rows.append(dict(place=place, reading=round(float(value), 4),
+                         before_pct=None if b is None else round(b, 2),
+                         after_pct=round(after[place], 2),
+                         expected_after_pct=None if exp is None else round(exp, 2)))
+    return rows
 
 
 # -- the correction for one window ---------------------------------------------------------
