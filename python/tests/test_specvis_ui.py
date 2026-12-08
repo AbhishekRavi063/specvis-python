@@ -196,6 +196,42 @@ again = SpecvisWindow(pdir, root / "output" / "participants.json", PRESETS,
 require(again.patient and again.patient.id == "PILOT02" and again.settings.eye == "L",
         "patient and settings come back")
 
+print("7. lab PC 8 Dec: remembered steps 2/1/2 (halved twice) under preset 4's name")
+import json as _json  # noqa: E402
+from specvis.procedure.perimetry import settings_from_dict as _sfd, settings_to_dict as _std  # noqa: E402
+p4 = next(q for q in store.list_presets(PRESETS) if q.name.startswith("Lab: 24-2 (30 points)")
+          and q.test == "block1" and "2 c/deg" not in q.name)
+base = _std(_sfd(dict(_std(again.settings), **p4.settings)))
+last = _json.loads(again.last_file.read_text(encoding="utf-8"))
+for steps, label in (((2.0, 1.0, 2.0), "healed"), ((3.5, 2.0, 4.0), "edited")):
+    last.update(settings_name=p4.name, settings=dict(base, ft_coarse_step_db=steps[0],
+                ft_fine_step_db=steps[1], ft_retest_db=steps[2], db_scale=10.0))
+    again.last_file.write_text(_json.dumps(last), encoding="utf-8")
+    w3 = SpecvisWindow(pdir, root / "output" / "participants.json", PRESETS,
+                       pdir / "prior_table.csv", root / "calibration" / "scales.json")
+    w3.monitor_pixels = lambda: (3024, 1964)
+    w3._refresh()
+    got = (w3.settings.ft_coarse_step_db, w3.settings.ft_fine_step_db, w3.settings.ft_retest_db)
+    problems = " ".join(w3.start_problems()) if hasattr(w3, "start_problems") else ""
+    if label == "healed":
+        require(got == (4.0, 2.0, 4.0), f"2/1/2 put back to 4/2/4 on start ({got})")
+        require("set back to the standard 4/2" in w3.status.text(), "and the status line says so")
+        require(w3.f_settings.text() == p4.name, "the preset name then really matches: no mark")
+        require("Full Threshold 4-2" in w3.f_proc_summary.text(), "method line: 4-2")
+    else:
+        require(got == steps, "usable non-standard steps are kept (an operator's choice)")
+        require(w3.f_settings.text() == p4.name + " (edited)",
+                f"the name is marked when the values differ ({w3.f_settings.text()!r})")
+        require("Full Threshold 3.5-2" in w3.f_proc_summary.text()
+                and "NOTE: not the standard" in w3.f_proc_summary.text(),
+                "method line shows the live 3.5-2 and a note")
+        w3.apply_preset(1 + w3.presets.index(next(q for q in w3.presets if q.name == p4.name)))
+        require((w3.settings.ft_coarse_step_db, w3.settings.ft_fine_step_db,
+                 w3.settings.ft_retest_db) == (4.0, 2.0, 4.0)
+                and w3.f_settings.text() == p4.name,
+                "loading preset 4 now really sets 4/2/4, and the mark goes")
+    w3.close()
+
 win.close()
 again.close()
 shutil.rmtree(root, ignore_errors=True)

@@ -47,7 +47,8 @@ from ..core.gabor import GaborParameters, minimum_renderable_contrast, render_br
 from ..core.luminance import MEASUREMENT_POINTS, LuminanceCalibration
 from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, FAILURE_REASONS, FULL,
                                    FT_STANDARD_STEPS_DB, FULL_THRESHOLD, H24_2,
-                                   SITA_FAST, ft_step_problem,
+                                   SITA_FAST, ft_step_problem, heal_ft_steps,
+                                   strategy_label,
                                    STRATEGIES,
                                    STRATEGY_NAMES, PerimetrySettings, background_for,
                                    blind_spot_position, default_calibration,
@@ -1538,6 +1539,9 @@ class SpecvisWindow(QMainWindow):
         self.flat_maps = FlatFieldStore(flatfield_file)
         self.flat_field_id: Optional[str] = None
         self.settings_name = "(defaults)"
+        #: The values the settings name stands for (a preset's or file's settings), to
+        #: tell whether the screen still holds them; None = unknown.
+        self._source_values: Optional[dict] = {}
         #: What START runs: "block1" (perimetry, the default), "both" or "block2".
         self.test = "block1"
         self.block2 = b2.app_defaults()
@@ -2374,7 +2378,9 @@ class SpecvisWindow(QMainWindow):
                 d["zest"].update(val)
             elif k not in ("participant_id",):
                 d[k] = val
-        self.settings = settings_from_dict(d)
+        self.settings, note = heal_ft_steps(settings_from_dict(d))
+        if note:
+            self.status.setText(note)
         self._write()
 
     def _write(self) -> None:
@@ -2488,6 +2494,24 @@ class SpecvisWindow(QMainWindow):
                            "run (Step 4).")
         return out
 
+    def _settings_label(self) -> str:
+        """The settings name, marked when the values no longer are the named ones."""
+        name = self.settings_name
+        src = self._source_values
+        if src is None:
+            return f"{name} (last used, edited)" if name not in ("(defaults)", "(last used)") else name
+        d = settings_to_dict(self.settings)
+        for k, val in src.items():
+            if k == "zest" and isinstance(val, dict):
+                d["zest"] = dict(d["zest"], **val)
+            elif k != "participant_id":
+                d[k] = val
+        try:
+            same = settings_to_dict(settings_from_dict(d)) == settings_to_dict(self.settings)
+        except (TypeError, ValueError):
+            same = False
+        return name if same else f"{name} (edited)"
+
     @staticmethod
     def _ft_step_warning(s) -> str:
         """Shown in the procedure line when the Full Threshold steps are not 4/2/4."""
@@ -2509,6 +2533,7 @@ class SpecvisWindow(QMainWindow):
     def _refresh(self) -> None:
         if not hasattr(self, "f_summary") or not hasattr(self, "f_preview"):
             return
+        self.f_settings.setText(self._settings_label())
         s = self.settings
         w, h = self.monitor_pixels()
         self.f_res_x.setText(str(w))
@@ -2553,7 +2578,7 @@ class SpecvisWindow(QMainWindow):
         self.f_spacing.setText("6 / 6" if s.extent.startswith("24-2") else "4 / 6")
         self._preview()
         self.f_proc_summary.setText(
-            f"{STRATEGY_NAMES[s.strategy]};  pilot mode {'ON' if s.pilot_mode else 'off'};  "
+            f"{strategy_label(s)};  pilot mode {'ON' if s.pilot_mode else 'off'};  "
             + (f"steps {s.ft_coarse_step_db:g} then {s.ft_fine_step_db:g} dB, stop after 2 "
                f"reversals, second staircase if > {s.ft_retest_db:g} dB from the start"
                + (", blind-neighbour start ON (not in the published method)"
@@ -2575,7 +2600,7 @@ class SpecvisWindow(QMainWindow):
             f"Correction         "
             + (correction_text(p.correction_for(s.eye)) or "(not recorded)" if p else "-")
             + (f"   NOTE: {p.presbyopia_hint()}" if p and p.presbyopia_hint() else ""),
-            f"Settings           {self.settings_name}",
+            f"Settings           {self._settings_label()}",
             f"Screen             {w}x{h} px, {s.screen_width_mm:.0f} mm wide",
             f"Patient distance   {s.viewing_distance_mm:.0f} mm",
             f"Luminance scale    {self.f_scale_name.text()}",
@@ -2592,7 +2617,7 @@ class SpecvisWindow(QMainWindow):
             f"Stimuli            {EXTENT_NAMES.get(s.extent, s.extent)}: {len(kept)} tested",
             f"Fixation           {s.fixation_colour} +, check: {s.fixation_monitoring}",
             f"Keys               {s.answer_key} / {s.pause_key} / {s.cancel_key}",
-            f"Procedure          {STRATEGY_NAMES[s.strategy]}, pilot mode "
+            f"Procedure          {strategy_label(s)}, pilot mode "
             f"{'ON' if s.pilot_mode else 'off'}, practice trials {s.practice_trials}",
             f"Normal table       {self._table_text()}",
         ]
@@ -2651,7 +2676,7 @@ class SpecvisWindow(QMainWindow):
         self._apply_test(p)
         self._apply(p.settings)
         self.settings_name = p.name
-        self.f_settings.setText(p.name)
+        self._source_values = p.settings
         self.f_settings.setToolTip(p.description)
         if self.settings.screen_width_mm <= 0:
             QMessageBox.information(
@@ -2672,7 +2697,7 @@ class SpecvisWindow(QMainWindow):
             self._apply_test(preset)
             self._apply(preset.settings)
             self.settings_name = preset.name
-            self.f_settings.setText(preset.name)
+            self._source_values = preset.settings
             self.f_settings.setToolTip(preset.description)
             if self.settings.screen_width_mm <= 0:
                 QMessageBox.information(
@@ -2692,7 +2717,8 @@ class SpecvisWindow(QMainWindow):
                                      block2=self._block2_saved())
             self.presets = store.list_presets(self.presets_dir)
             self.settings_name = name
-            self.f_settings.setText(name)
+            self._source_values = settings_to_dict(self.settings)
+            self._refresh()
 
     def _apply_test(self, preset: store.Preset) -> None:
         """A preset's Test choice and Block 2 settings (old presets: Block 1 only, and
@@ -2913,7 +2939,9 @@ class SpecvisWindow(QMainWindow):
             self._write()
             return
         try:
-            self.settings = settings_from_dict(last.get("settings", {}))
+            self.settings, note = heal_ft_steps(settings_from_dict(last.get("settings", {})))
+            if note:
+                self.status.setText(note)
         except (TypeError, ValueError):
             pass
         self.scale_id = last.get("scale") if self.scales.get(last.get("scale") or "") else None
@@ -2922,9 +2950,12 @@ class SpecvisWindow(QMainWindow):
         ff = last.get("flat_field")
         self.flat_field_id = ff if ff and self.flat_maps.get(ff) else None
         self.settings_name = last.get("settings_name", "(last used)")
+        # The name is remembered apart from the values: it counts as loaded only if the
+        # preset of that name, applied now, would change nothing (_settings_label).
+        named = next((q for q in self.presets if q.name == self.settings_name), None)
+        self._source_values = named.settings if named else None
         self._apply_test(store.Preset("", "", {}, test=last.get("test", "block1"),
                                       block2=last.get("block2") or {}))
-        self.f_settings.setText(self.settings_name)
         if 0 <= last.get("screen", 0) < self.f_screen.count():
             self.f_screen.setCurrentIndex(last.get("screen", 0))
         self.f_fullscreen.setChecked(bool(last.get("fullscreen", True)))

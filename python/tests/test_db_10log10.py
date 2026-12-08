@@ -129,6 +129,26 @@ require(ft_step_problem(*FT_MIN_STEPS_DB) == "" and ft_step_problem(4.0, 2.0, 4.
 PerimetrySettings(strategy="zest", ft_coarse_step_db=2.0).validate()
 require(True, "only checked when Full Threshold is the method")
 
+print("3c. healing remembered values; the live method label; presets hold the steps")
+from specvis.procedure.perimetry import heal_ft_steps, strategy_label  # noqa: E402
+healed, note = heal_ft_steps(twice)
+require((healed.ft_coarse_step_db, healed.ft_fine_step_db, healed.ft_retest_db) == (4.0, 2.0, 4.0)
+        and "set back" in note, "2/1/2 healed to 4/2/4, with a note")
+healed.validate()
+require(True, "the healed settings pass validate()")
+same, note = heal_ft_steps(PerimetrySettings(ft_coarse_step_db=6.0))
+require(same.ft_coarse_step_db == 6.0 and note == "", "usable steps are never touched")
+require(strategy_label(PerimetrySettings()) == "Full Threshold 4-2 (Humphrey, as in OPI)"
+        and strategy_label(twice).startswith("Full Threshold 2-1"),
+        "the method label shows the live steps, not a fixed 4-2")
+for q in store.list_presets(store.PRESETS_DIR):
+    st = q.settings
+    require((st.get("ft_coarse_step_db"), st.get("ft_fine_step_db"), st.get("ft_retest_db"),
+             st.get("db_scale")) == (4.0, 2.0, 4.0, 10.0), f"preset holds 4/2/4, db_scale 10: {q.name}")
+    from_bad = settings_from_dict(dict(settings_to_dict(twice), **st))
+    require((from_bad.ft_coarse_step_db, from_bad.ft_fine_step_db) == (4.0, 2.0),
+            f"loading it over 2/1/2 gives 4/2: {q.name}")
+
 print("4. preset / settings files")
 with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)

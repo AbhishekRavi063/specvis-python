@@ -194,7 +194,34 @@ def ft_step_problem(coarse: float, fine: float, retest: float) -> str:
     lo = "/".join(f"{v:g}" for v in FT_MIN_STEPS_DB)
     return (f"Full Threshold steps {coarse:g}/{fine:g} dB, retest {retest:g} dB are below "
             f"the smallest sensible ({lo}); they were probably converted to 10 x log10 dB "
-            f"twice. Load a lab preset, or set the standard {std} (coarse/fine/retest).")
+            f"twice. In Step 4 -> Procedure -> Settings set coarse {FT_STANDARD_STEPS_DB[0]:g}, "
+            f"fine {FT_STANDARD_STEPS_DB[1]:g}, retest {FT_STANDARD_STEPS_DB[2]:g} (the standard "
+            f"{std}), or load a lab preset (presets hold the steps since 8 Dec 2026).")
+
+
+def heal_ft_steps(settings: "PerimetrySettings") -> tuple:
+    """Remembered or loaded settings -> (settings, note). Steps below FT_MIN_STEPS_DB are
+    a conversion artefact (halved twice), not anyone's choice: they go back to the
+    standard FT_STANDARD_STEPS_DB and the note says so. Usable steps come back unchanged
+    with note ''. Values typed in the app are NOT healed: validate() refuses them."""
+    steps = (settings.ft_coarse_step_db, settings.ft_fine_step_db, settings.ft_retest_db)
+    if not ft_step_problem(*steps):
+        return settings, ""
+    c, f, r = FT_STANDARD_STEPS_DB
+    healed = dataclasses.replace(settings, ft_coarse_step_db=c, ft_fine_step_db=f,
+                                 ft_retest_db=r)
+    return healed, (f"Full Threshold steps {steps[0]:g}/{steps[1]:g} dB, retest {steps[2]:g} "
+                    f"were below the smallest sensible (converted to 10 x log10 dB twice): "
+                    f"set back to the standard {c:g}/{f:g}, retest {r:g}.")
+
+
+def strategy_label(settings: "PerimetrySettings") -> str:
+    """The method as the app shows it, with the live Full Threshold steps (not a fixed
+    '4-2')."""
+    if settings.strategy == FULL_THRESHOLD:
+        return (f"Full Threshold {settings.ft_coarse_step_db:g}-{settings.ft_fine_step_db:g} "
+                "(Humphrey, as in OPI)")
+    return STRATEGY_NAMES[settings.strategy]
 
 
 @dataclass
