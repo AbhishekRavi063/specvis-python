@@ -165,7 +165,7 @@ require(out.aborted and m.get("status") == "aborted" and found
         f"{m.get('map_patches')} map patches, the map stimulus logged")
 with tempfile.TemporaryDirectory() as d:
     folder = write_outputs(out, pathlib.Path(d) / "aborted")
-    meta = json.loads((folder / "session.json").read_text())
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     require(meta["blind_spot"]["map"]["status"] == "aborted", "in session.json")
     plt = maps._matplotlib()
     fig, ax = plt.subplots()
@@ -209,16 +209,16 @@ with tempfile.TemporaryDirectory() as d:
     require("+1.5 D add" in back.presbyopia_hint(), "age 45 + own glasses: the hint")
     out = run(Person(8), 8, correction=corr)
     folder = write_outputs(out, d / "s")
-    meta = json.loads((folder / "session.json").read_text())
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     require(meta["correction"]["worn"] == "own glasses"
             and meta["settings"]["correction"]["sphere_d"] == "-6.00", "in session.json")
-    with (folder / "summary.csv").open() as f:
+    with (folder / "summary.csv").open(encoding="utf-8") as f:
         row = next(csv.DictReader(f))
     require(row["correction"].startswith("own glasses -6.00 D"), f"summary.csv: {row['correction']}")
     require("own glasses" in maps._title(meta)[1] and maps.framed(meta),
             "on the maps' heading; points beyond 20 deg flagged")
     store.save_settings_file(d / "preset.json", "p", "", settings_to_dict(out.settings))
-    require("correction" not in json.loads((d / "preset.json").read_text())["settings"],
+    require("correction" not in json.loads((d / "preset.json").read_text(encoding="utf-8"))["settings"],
             "never written into a (shared, pushed) preset")
     old = settings_to_dict(PerimetrySettings())
     old.pop("correction")

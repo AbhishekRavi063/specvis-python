@@ -187,7 +187,7 @@ class ResultsWindow(QDialog):
                 "termination", "starting_guess"]
         rows = []
         if info.summary_path.exists():
-            with info.summary_path.open() as f:
+            with info.summary_path.open(encoding="utf-8") as f:
                 rows = list(csv.DictReader(f))
         self.table.setColumnCount(len(cols))
         self.table.setHorizontalHeaderLabels(cols)
@@ -894,7 +894,7 @@ class MainWindow(QMainWindow):
 
     def _write_job(self) -> pathlib.Path:
         path = self._job_dir / "job.json"
-        path.write_text(json.dumps(self.job(), indent=2))
+        path.write_text(json.dumps(self.job(), indent=2), encoding="utf-8")
         result = path.with_suffix(".result.json")
         if result.exists():
             result.unlink()
@@ -939,7 +939,7 @@ class MainWindow(QMainWindow):
     def _test_finished(self, job_path: pathlib.Path) -> None:
         result_path = job_path.with_suffix(".result.json")
         try:
-            result = json.loads(result_path.read_text())
+            result = json.loads(result_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.status.setText("The test ended without a result (see the log above).")
             return
@@ -975,13 +975,13 @@ class MainWindow(QMainWindow):
             self.last_file.write_text(json.dumps(dict(
                 participant=p.id if p else None, monitor=self.monitor_box.currentIndex(),
                 fullscreen=self.fullscreen.isChecked(),
-                settings=settings_to_dict(self.settings)), indent=2))
+                settings=settings_to_dict(self.settings)), indent=2), encoding="utf-8")
         except OSError:
             pass
 
     def _load_last(self) -> None:
         try:
-            last = json.loads(self.last_file.read_text())
+            last = json.loads(self.last_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self._write_pages()
             return

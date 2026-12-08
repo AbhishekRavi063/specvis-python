@@ -68,7 +68,7 @@ from ..core.gabor import (GaborParameters, dither_8bit, measure_contrast,
                           snap_background)
 from ..core.geometry import PhysicalScreen
 from ..core.luminance import LuminanceCalibration
-from ..stimulus.backend import Mark, StimulusBackend, Texture
+from ..stimulus.backend import Mark, StimulusBackend, Texture, frame_timing_summary
 from ..threshold.base import Termination
 from ..threshold.full_threshold import FullThresholdLocation, FullThresholdSettings
 from ..threshold.zest import ZEST, ZestLocationThreshold, ZestSettings
@@ -1114,6 +1114,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                   blind_spot_seen=0, dropped_frames=0, presentations=0, early_presses=0,
                   retests=0, gaze_checked=0, fixation_breaks=0)
     gaze_info: Dict[str, object] = {}      # about the last patch, for its trials.csv row
+    last_timing: Dict[str, object] = {}    # the last patch's frame timing, for the same row
     reaction_times: List[float] = []
     rows: List[dict] = []
     started = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -1737,6 +1738,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         t_off = time.perf_counter()
         monitor.patch_shown(t_on, t_off)
         counts["dropped_frames"] += report.dropped_frames
+        last_timing.clear()
+        last_timing.update(report.timing_columns())
         if any(k == abort_key for k, _ in report.keys):
             raise Aborted
         presses = [t for k, t in report.keys if k == seen_key]
@@ -1870,7 +1873,11 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                    gaze_max_after_deg=gaze_info.get("gaze_max_after_deg", ""),
                    look_away_after_ms=gaze_info.get("look_away_after_ms", ""),
                    eye_openness_min_mm=gaze_info.get("eye_openness_min_mm", ""),
+                   median_frame_ms=last_timing.get("median_frame_ms", ""),
+                   shown_ms=last_timing.get("shown_ms", ""),
+                   late_frames=last_timing.get("late_frames", ""),
                    note=note)
+        last_timing.clear()             # one patch's timing, on the row of that patch
         rows.append(row)
         if on_trial is not None:
             on_trial(row)
@@ -2409,6 +2416,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         t_off = time.perf_counter()
         monitor.patch_shown(t_on, t_off)
         counts["dropped_frames"] += report.dropped_frames
+        last_timing.clear()
+        last_timing.update(report.timing_columns())
         if any(k == abort_key for k, _ in report.keys):
             raise Aborted
         if not watching:
@@ -3075,6 +3084,7 @@ def _meta(outcome: PerimetryOutcome) -> dict:
         fixation_loss_rate=outcome.fixation_loss_rate, counts=outcome.counts,
         fixation_monitor=outcome.fixation_monitor, gaze_check=outcome.gaze_check,
         measured_refresh_hz=outcome.measured_refresh_hz,
+        frame_timing=frame_timing_summary(outcome.trial_rows, outcome.measured_refresh_hz),
         screen=dict(resolution=[outcome.screen.resolution_x, outcome.screen.resolution_y],
                     width_mm=outcome.screen.width_mm, height_mm=outcome.screen.height_mm,
                     viewing_distance_mm=outcome.screen.viewing_distance_mm,
@@ -3129,7 +3139,7 @@ def write_outputs(outcome: PerimetryOutcome, directory: pathlib.Path,
     def write_csv(name: str, rows: Sequence[dict]) -> None:
         if not rows:
             return
-        with (directory / name).open("w", newline="") as f:
+        with (directory / name).open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
@@ -3143,7 +3153,7 @@ def write_outputs(outcome: PerimetryOutcome, directory: pathlib.Path,
     write_csv("blind_spot_probe.csv", outcome.probe_rows)
     write_csv("blind_spot_probe_summary.csv", probe_summary(outcome.probe_rows))
     (directory / "session.json").write_text(
-        json.dumps(_meta(outcome), indent=2, default=str) + "\n")
+        json.dumps(_meta(outcome), indent=2, default=str) + "\n", encoding="utf-8")
     from specvis.procedure import maps
     maps.save_session_maps(directory)          # map.png and contour_map.png
     return directory

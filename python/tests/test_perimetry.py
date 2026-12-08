@@ -104,11 +104,18 @@ with tempfile.TemporaryDirectory() as tmp:
     names = sorted(p.name for p in folder.iterdir())
     require(names == ["contour_map.png", "map.png", "session.json", "summary.csv", "trials.csv"], f"files {names}")
     require((folder / "map.png").stat().st_size > 10_000, "map.png has content")
-    rows = list(csv.DictReader((folder / "summary.csv").open()))
+    rows = list(csv.DictReader((folder / "summary.csv").open(encoding="utf-8")))
     require(len(rows) == len(out.points), "summary.csv: one row per point")
-    meta = json.loads((folder / "session.json").read_text())
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     require(meta["calibration"]["calibrated"] is False and "checks" in meta,
             "session.json records calibration and checks")
+    trials = list(csv.DictReader((folder / "trials.csv").open(encoding="utf-8")))
+    timed = [r for r in trials if r["median_frame_ms"]]
+    require(timed and all(r["shown_ms"] and r["late_frames"] == "0" for r in timed)
+            and meta["frame_timing"]["patches"] == len(timed)
+            and meta["frame_timing"]["slow"] is False,
+            f"frame time and time on screen per patch ({len(timed)} of {len(trials)} rows); "
+            "session.json: frame_timing, not slow")
 require(len(results_marks(out)) == len(out.points) + len(out.dropped_points),
         "on-screen map: one mark per point, plus the blind-spot points")
 
@@ -130,7 +137,7 @@ with tempfile.TemporaryDirectory() as tmp:
     people = max(e.n_participants for e in table.entries.values())
     require(people == 3, f"3 people, not 4 eyes (got {people})")
     saved = PriorTable.load(table.save(tmp / "prior_table.csv"))
-    header = [l for l in (tmp / "prior_table.csv").read_text().splitlines()
+    header = [l for l in (tmp / "prior_table.csv").read_text(encoding="utf-8").splitlines()
               if not l.startswith("#")][0]
     require("normal_db" in header and "mean_log10" not in header,
             "the table file is written in dB")
@@ -139,7 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "reading the dB file back gives the same normal values")
     old = tmp / "old_log10_table.csv"
     old.write_text("x_temporal_deg,y_deg,n_participants,n_sessions,mean_log10,sd_log10,"
-                   "mean_contrast,raw_mean_log10,hill_log10\n9.0,7.0,3,3,-1.2,0.1,0.063,-1.21,-1.2\n")
+                   "mean_contrast,raw_mean_log10,hill_log10\n9.0,7.0,3,3,-1.2,0.1,0.063,-1.21,-1.2\n", encoding="utf-8")
     require(abs(PriorTable.load(old).lookup("R", 9, 7) + 1.2) < 1e-12,
             "older tables saved in log10 still load")
     r_guess, l_guess = saved.lookup("R", 9, 7), saved.lookup("L", -9, 7)

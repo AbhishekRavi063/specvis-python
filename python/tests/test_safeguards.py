@@ -116,7 +116,7 @@ breaks = [r for r in out.trial_rows if r["note"].startswith("FIXATION_BREAK")]
 require(len(breaks) == out.counts["fixation_breaks"], "every thrown-away trial is in trials.csv")
 d = write_outputs(out, pathlib.Path(tempfile.mkdtemp()) / "tracker", table)
 require((d / "gaze.csv").exists(), "gaze.csv written")
-with (d / "trials.csv").open() as f:
+with (d / "trials.csv").open(encoding="utf-8") as f:
     cols = next(csv.reader(f))
 require({"gaze_max_deg", "gaze_valid_pct"} <= set(cols), "trials.csv has gaze columns")
 s = out.settings
@@ -177,7 +177,7 @@ out, obs = session(healthy, 29, observer=obs, monitor=ScriptedMonitor(lambda i: 
 require(any("Eye tracker check" in t for t in obs.screens), "the check screen is shown")
 require(out.gaze_check.get("passed") is True, "eye-tracker check at the start passed")
 d = write_outputs(out, pathlib.Path(tempfile.mkdtemp()) / "check")
-meta = json.loads((d / "session.json").read_text())
+meta = json.loads((d / "session.json").read_text(encoding="utf-8"))
 require(meta["gaze_check"]["passed"] and "scripted" in meta["fixation_monitor"],
         "session.json records the gaze check and the monitor")
 

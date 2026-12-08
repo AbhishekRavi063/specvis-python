@@ -162,14 +162,14 @@ with tempfile.TemporaryDirectory() as tmp:
     names = sorted(p.name for p in folder.iterdir())
     require(names == ["gabor_presentations.csv", "session.json", "summary.csv",
                       "trials.csv"], f"four files written: {names}")
-    trials_text = (folder / "trials.csv").read_text()
+    trials_text = (folder / "trials.csv").read_text(encoding="utf-8")
     header = [l for l in trials_text.splitlines() if not l.startswith("#")][0]
     require(header.split(",")[0] == "trial" and len(header.split(",")) == 15,
             "trials.csv has the Java's 15 columns")
-    rows = list(csv.DictReader((folder / "summary.csv").open()))
+    rows = list(csv.DictReader((folder / "summary.csv").open(encoding="utf-8")))
     require(len(rows) == 4 and all(r["status"] == "valid" for r in rows),
             "summary.csv: one valid row per location")
-    meta = json.loads((folder / "session.json").read_text())
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     require(meta["luminance_calibrated"] is False and "UNCALIBRATED" in meta["luminance_scale"],
             "session.json labels the luminance scale uncalibrated")
     require("not photodiode-validated" in meta["timing_note"], "and the timing as self-report")

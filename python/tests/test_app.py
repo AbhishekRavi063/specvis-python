@@ -171,7 +171,7 @@ win.apply_settings_values({"extent": "full"})
 win.apply_settings_values(store.load_settings_file(saved).settings)
 require(win.settings.extent == "central" and abs(win.settings.zest.sd_stop - 0.20) < 1e-9,
         "save then load settings restores them")
-require("participant_id" not in json.loads(saved.read_text())["settings"],
+require("participant_id" not in json.loads(saved.read_text(encoding="utf-8"))["settings"],
         "a settings file never stores a participant")
 
 print("4. start -> results -> other eye")
@@ -179,14 +179,14 @@ shown = []
 
 
 def fake_launch(mode, job_path, on_done):
-    job = json.loads(job_path.read_text())
+    job = json.loads(job_path.read_text(encoding="utf-8"))
     s = settings_from_dict(job["settings"])
     backend = Observer(3024, 1964, s.screen_width_mm, s.viewing_distance_mm, random.Random(7))
     backend.open(3024, 1964, 0.5)
     out = run_perimetry(s, backend, rng=random.Random(7), show_instructions=False)
     folder = write_outputs(out, perimetry_dir / f"{s.participant_id}_{s.eye}_2026111{len(shown)}_120000")
     job_path.with_suffix(".result.json").write_text(json.dumps({"folder": str(folder),
-                                                                 "valid": out.valid}))
+                                                                 "valid": out.valid}), encoding="utf-8")
     on_done(0)
 
 
@@ -216,7 +216,7 @@ win.build_table()
 require((perimetry_dir / "prior_table.csv").exists(), "normal table built from valid sessions")
 after = sorted(p.name for p in perimetry_dir.rglob("*"))
 require(set(before) <= set(after), "every file of the old session is still there")
-require(json.loads((perimetry_dir / "OLD01_R_20261101_100000" / "session.json").read_text())
+require(json.loads((perimetry_dir / "OLD01_R_20261101_100000" / "session.json").read_text(encoding="utf-8"))
         ["settings"]["participant_id"] == "OLD01", "and unchanged")
 
 win.close()

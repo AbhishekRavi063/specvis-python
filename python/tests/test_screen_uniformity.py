@@ -126,14 +126,14 @@ with tempfile.TemporaryDirectory() as tmp0:
     csvs = list(pathlib.Path(tmp).glob("*.csv"))
     require(rc == 0 and len(csvs) == 1 and "HP_527sf_grey87" in csvs[0].name,
             f"one CSV: {csvs[0].name if csvs else None}")
-    rows = list(csv.DictReader(csvs[0].open()))
+    rows = list(csv.DictReader(csvs[0].open(encoding="utf-8")))
     require(list(rows[0]) == ["place", "x_frac", "y_frac", "cd_m2", "min", "max", "sd",
                               "pct_vs_centre"], "CSV columns as asked")
     require([r["place"] for r in rows] == list(photometry.PLACES)
             and float(rows[0]["pct_vs_centre"]) == 0.0, "all 9 places, centre at 0 %")
     require(meter.calls == 10 * 3 and any("again" in t.lower() for t in ui.targets),
             "R measured the previous place (TOP) again: 10 places x 3 readings")
-    info = json.loads(next(pathlib.Path(tmp).glob("*_summary.json")).read_text())
+    info = json.loads(next(pathlib.Path(tmp).glob("*_summary.json")).read_text(encoding="utf-8"))
     require(info["label"] == "HP 527sf" and info["note"] == "Brightness 100"
             and info["meter_serial"] == "TEST" and info["screen"]["refresh_hz"] == 100.0
             and info["screen"]["width_mm"] == 598.0 and info["grey"] == 87
@@ -154,8 +154,8 @@ with tempfile.TemporaryDirectory() as tmp:
     files = sorted(p.name for p in pathlib.Path(tmp).iterdir())
     require(rc == 1 and len(files) == 2 and all("_PARTIAL" in f for f in files),
             f"_PARTIAL files: {files}")
-    rows = list(csv.DictReader(next(pathlib.Path(tmp).glob("*.csv")).open()))
-    info = json.loads(next(pathlib.Path(tmp).glob("*_summary.json")).read_text())
+    rows = list(csv.DictReader(next(pathlib.Path(tmp).glob("*.csv")).open(encoding="utf-8")))
+    info = json.loads(next(pathlib.Path(tmp).glob("*_summary.json")).read_text(encoding="utf-8"))
     require([r["place"] for r in rows] == ["centre", "top", "bottom"] and info["stopped_early"],
             "the 3 places measured before ESC are kept")
 

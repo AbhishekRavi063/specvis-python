@@ -141,7 +141,7 @@ class TrialLog:
         if not self._entries:
             return
         path = pathlib.Path(directory) / "trials.csv"
-        with path.open("w", newline="") as handle:
+        with path.open("w", newline="", encoding="utf-8") as handle:
             handle.write(self.text())
 
     def summarise(self) -> str:

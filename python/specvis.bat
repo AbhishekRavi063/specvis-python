@@ -21,6 +21,9 @@ rem
 rem Results are saved in python\output\ (never on GitHub).
 
 setlocal
+rem Python UTF-8 mode: files are written as UTF-8 (the practice tick mark in trials.csv),
+rem not in the old Windows code page, which has no tick and stopped the save (7 Dec 2026).
+set "PYTHONUTF8=1"
 set "HERE=%~dp0"
 set "PY=%HERE%.venv\Scripts\python.exe"
 

@@ -116,7 +116,7 @@ class ParticipantStore:
     def load(self) -> None:
         self._items = {}
         if self.path.exists():
-            for d in json.loads(self.path.read_text() or "[]"):
+            for d in json.loads(self.path.read_text(encoding="utf-8") or "[]"):
                 known = {f.name for f in dataclasses.fields(Participant)}
                 p = Participant(**{k: v for k, v in d.items() if k in known})
                 self._items[p.id] = p
@@ -124,7 +124,7 @@ class ParticipantStore:
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps([p.to_json() for p in self._items.values()], indent=2) + "\n")
+        tmp.write_text(json.dumps([p.to_json() for p in self._items.values()], indent=2) + "\n", encoding="utf-8")
         tmp.replace(self.path)          # never leave a half-written file
 
     def all(self) -> List[Participant]:
@@ -182,7 +182,7 @@ class SessionInfo:
 def read_session(folder: pathlib.Path) -> Optional[SessionInfo]:
     """A perimetry session folder, or None if it is not one (or is unreadable)."""
     try:
-        meta = json.loads((folder / "session.json").read_text())
+        meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if meta.get("kind") != "perimetry":
@@ -244,7 +244,7 @@ def list_presets(directory: pathlib.Path = PRESETS_DIR) -> List[Preset]:
     out = []
     for path in sorted(directory.glob("*.json")):
         try:
-            d = json.loads(path.read_text())
+            d = json.loads(path.read_text(encoding="utf-8"))
             out.append(Preset(d["name"], d.get("description", ""), d.get("settings", {}), path,
                               d.get("test") or "block1", d.get("block2") or {}))
         except (OSError, ValueError, KeyError):
@@ -266,12 +266,12 @@ def save_settings_file(path: pathlib.Path, name: str, description: str,
     d = dict(name=name, description=description, settings=keep)
     if test != "block1" or block2:
         d.update(test=test, block2=block2 or {})
-    path.write_text(json.dumps(d, indent=2) + "\n")
+    path.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
     return path
 
 
 def load_settings_file(path: pathlib.Path) -> Preset:
-    d = json.loads(pathlib.Path(path).read_text())
+    d = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     if "settings" not in d:
         raise ValueError("not a ReFreM settings file")
     return Preset(d.get("name", pathlib.Path(path).stem), d.get("description", ""),
@@ -319,7 +319,7 @@ class ScaleStore:
         self.path = pathlib.Path(path)
         self._items: Dict[str, LuminanceScale] = {}
         if self.path.exists():
-            for d in json.loads(self.path.read_text() or "[]"):
+            for d in json.loads(self.path.read_text(encoding="utf-8") or "[]"):
                 known = {f.name for f in dataclasses.fields(LuminanceScale)}
                 s = LuminanceScale(**{k: v for k, v in d.items() if k in known})
                 self._items[s.id] = s
@@ -337,7 +337,7 @@ class ScaleStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps([dataclasses.asdict(s) for s in self._items.values()],
-                                  indent=2) + "\n")
+                                  indent=2) + "\n", encoding="utf-8")
         tmp.replace(self.path)
 
 
@@ -355,7 +355,7 @@ class BlindSpotStore:
     def _read(self) -> dict:
         if not self.path.exists():
             return {}
-        return json.loads(self.path.read_text() or "{}")
+        return json.loads(self.path.read_text(encoding="utf-8") or "{}")
 
     def latest(self, participant_id: str, eye: str) -> Optional[dict]:
         """The newest usable map (mapped, or a saved map re-checked) for this eye."""
@@ -377,7 +377,7 @@ class BlindSpotStore:
         data.setdefault(participant_id, {}).setdefault(eye, []).append(record)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2, default=str) + "\n")
+        tmp.write_text(json.dumps(data, indent=2, default=str) + "\n", encoding="utf-8")
         tmp.replace(self.path)                # never leave a half-written file
 
 

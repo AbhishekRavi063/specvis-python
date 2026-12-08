@@ -179,7 +179,7 @@ print("8. saved files")
 out, _ = mapped_run(17, (18.0, -3.0), extra=probe)
 with tempfile.TemporaryDirectory() as d:
     folder = write_outputs(out, pathlib.Path(d) / "s")
-    meta = json.loads((folder / "session.json").read_text())
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     require(meta["blind_spot"]["map"]["status"] == "mapped", "session.json: the map")
     require(len(meta["blind_spot_probe"]["summary"]) == 8, "session.json: the probe summary")
     require((folder / "blind_spot_probe.csv").exists()
@@ -208,7 +208,7 @@ require(back.blind_spot_map and back.blind_spot_probe
         and back.blind_spot_probe_db_below_max == (0.0, 3.0), "round trip")
 presets = pathlib.Path(__file__).resolve().parents[1] / "presets"
 for f in sorted(presets.glob("*.json")):
-    st = json.loads(f.read_text())["settings"]
+    st = json.loads(f.read_text(encoding="utf-8"))["settings"]
     settings_from_dict(st).validate()
     require(st.get("blind_spot_map") is True, f"{f.name}: map on")
 

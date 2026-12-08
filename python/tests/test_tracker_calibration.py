@@ -126,7 +126,7 @@ require(v.get("passed") and len(v.get("points", [])) == 5
 require(o.gaze_check.get("passed") and o.valid and len(o.points) == 42,
         "passes, and the test then runs (42 spots)")
 with tempfile.TemporaryDirectory() as tmp:
-    meta = json.loads((write_outputs(o, pathlib.Path(tmp) / "C") / "session.json").read_text())
+    meta = json.loads((write_outputs(o, pathlib.Path(tmp) / "C") / "session.json").read_text(encoding="utf-8"))
     require("calibration" in meta["gaze_check"] and "validation" in meta["gaze_check"],
             "calibration and accuracy saved in session.json")
 

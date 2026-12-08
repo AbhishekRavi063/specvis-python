@@ -140,7 +140,7 @@ class FlatFieldStore:
         self.path = pathlib.Path(path)
         self._items: Dict[str, FlatFieldMap] = {}
         if self.path.exists():
-            for d in json.loads(self.path.read_text() or "[]"):
+            for d in json.loads(self.path.read_text(encoding="utf-8") or "[]"):
                 m = map_from_dict(d)
                 self._items[m.id] = m
 
@@ -163,7 +163,7 @@ class FlatFieldStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps([dataclasses.asdict(v) for v in self._items.values()],
-                                  indent=2) + "\n")
+                                  indent=2) + "\n", encoding="utf-8")
         tmp.replace(self.path)
 
 
