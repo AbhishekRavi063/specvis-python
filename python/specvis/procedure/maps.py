@@ -9,7 +9,8 @@ old or new, can be redrawn the same way.
   interpolated (bicubic) and cut into iso-bands ``isofactor`` dB wide; "Color" runs blue
   (low) to red (high), "Monochromatic" black to white.
 
-Values are **contrast dB** = ``-20 log10`` (threshold Michelson contrast); higher means a
+Values are **contrast dB** = ``10 log10(1 / threshold Michelson contrast)``
+(core.contrast_db; before 8 Dec 2026 maps used 20 log10, numbers twice as big); higher means a
 fainter patch was seen, i.e. better vision. A blind point is drawn at 0 dB; "seen even at
 the faintest" at the top of the range; unfinished points are left out. This is not
 clinical perimetric dB.
@@ -25,6 +26,8 @@ import pathlib
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+
+from ..core.contrast_db import to_db
 
 COLOR, MONO = "Color", "Monochromatic"
 
@@ -68,7 +71,7 @@ def _matplotlib():
 
 # --------------------------------------------------------------------------- values
 
-def point_values(summary_rows: Sequence[dict], floor_db: float = 42.0
+def point_values(summary_rows: Sequence[dict], floor_db: float = 21.0
                  ) -> List[Tuple[float, float, float, str]]:
     """(x, y, dB, category) for every point with an answer."""
     out = []
@@ -76,7 +79,7 @@ def point_values(summary_rows: Sequence[dict], floor_db: float = 42.0
         x, y = float(r["x_deg"]), float(r["y_deg"])
         cat = r.get("category", "")
         if r.get("threshold_contrast"):
-            db = -20.0 * math.log10(float(r["threshold_contrast"]))
+            db = to_db(float(r["threshold_contrast"]))
         elif cat == "blind":
             db = 0.0
         elif r.get("termination") == "floor_always_seen":
@@ -352,7 +355,7 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
         if r.get("threshold_contrast"):
             c = float(r["threshold_contrast"])
             pct = f"{100 * c:.0f}%" if c >= 0.095 else f"{100 * c:.1f}%"
-            big = f"{-20 * math.log10(c):.0f} dB"
+            big = f"{to_db(c):.0f} dB"
             small = f"{pct}  n{n}"
         elif cat == "blind":
             big, small = "not seen", f"n{n}"
@@ -443,7 +446,7 @@ def draw_grid_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
 # --------------------------------------------------------------------------- contour map
 
 def draw_contour_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
-                     title: str = "", isofactor_db: float = 3.0, interpolation: int = 6,
+                     title: str = "", isofactor_db: float = 1.5, interpolation: int = 6,
                      colorbar_density: int = 7, scheme: str = COLOR,
                      show_axes: bool = True, show_fixation: bool = True,
                      blind_spot_xy: Optional[Tuple[float, float]] = None,

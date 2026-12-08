@@ -135,9 +135,10 @@ require(d.flicker == fl.ON_OFF and d.train_ms == 500.0
         and (d.iti_min_ms, d.iti_max_ms) == (400.0, 500.0),
         "on/off, 0.5 s patch, 400-500 ms gap (Aflah, 6 Dec)")
 require(d.method == fl.UPDOWN_FC and d.must_answer and d.catch_used == 0.0
-        and (d.ud_coarse_db, d.ud_fine_db, d.ud_reversals, d.ud_use_last) == (4, 2, 8, 6)
+        and (d.ud_coarse_db, d.ud_fine_db, d.ud_reversals, d.ud_use_last) == (2, 1, 8, 6)
         and d.practice_trials == 8,
-        "forced-choice 2-down-1-up by default (Aflah, 7 Dec): 4 then 2 dB, 8 reversals, "
+        "forced-choice 2-down-1-up by default (Aflah, 7 Dec): 2 then 1 dB (10 log10; his "
+        "'4 then 2' in the old 20 log10), 8 reversals, "
         "mean of last 6; no catch trials; 8 practice")
 u = d.new_location(0.05, top=0.9, floor=0.002)
 require(abs(u.next_level() - 0.9) < 1e-6, "2-down-1-up starts at the strongest contrast")
@@ -145,13 +146,15 @@ db0 = fl.to_db(u.next_level())
 u.record(True)
 require(abs(fl.to_db(u.next_level()) - db0) < 1e-9, "one right answer: same contrast")
 u.record(True)
-require(abs(fl.to_db(u.next_level()) - (db0 + 4)) < 1e-9, "two right in a row: 4 dB fainter")
+require(abs(fl.to_db(u.next_level()) - (db0 + 2)) < 1e-9
+        and abs(0.9 / u.next_level() - 10 ** 0.2) < 1e-9,
+        "two right in a row: 2 dB fainter (contrast /1.585, the same patch as before 8 Dec)")
 u.record(False)
-require(abs(fl.to_db(u.next_level()) - (db0 + 2)) < 1e-9 and u.reversal_levels,
-        "one wrong: stronger; it is the first reversal, so already the 2 dB step (as in "
+require(abs(fl.to_db(u.next_level()) - (db0 + 1)) < 1e-9 and u.reversal_levels,
+        "one wrong: stronger; it is the first reversal, so already the 1 dB step (as in "
         "Block 1's 4-2)")
 u.record(True); u.record(True)
-require(abs(fl.to_db(u.next_level()) - (db0 + 4)) < 1e-9, "after the first reversal: 2 dB")
+require(abs(fl.to_db(u.next_level()) - (db0 + 2)) < 1e-9, "after the first reversal: 1 dB")
 blind = d.new_location(0.05, top=0.9, floor=0.002)
 for _ in range(3):
     blind.record(False)
@@ -318,9 +321,10 @@ with tempfile.TemporaryDirectory() as tmp:
     s42 = [float(r["threshold_contrast"]) for r in read_csv(f42 / "summary.csv")
            if float(r["x_deg"]) > 0.5 and r["kind"] != "blind spot" and r["threshold_contrast"]]
     for method, found in found_by.items():
-        gap = 20 * math.log10(statistics.median(found) / statistics.median(s42))
-        require(abs(gap) <= 4.0, f"forced-choice {method} (guessing) and 4-2 (no guessing) "
-                f"agree on the same person within 4 dB: {gap:+.1f} dB")
+        gap = fl.to_db(statistics.median(s42)) - fl.to_db(statistics.median(found))
+        require(abs(gap) <= 2.0, f"forced-choice {method} (guessing) and 4-2 (no guessing) "
+                f"agree on the same person within 2 dB (x1.585; 4 dB in the old 20 log10): "
+                f"{gap:+.1f} dB")
 
     print("5. an old job without block2_kind still runs the stripes test")
     code, res, _ = run(job_for("block2", block1_folder=str(f1), kind=None), tmp, name="old")

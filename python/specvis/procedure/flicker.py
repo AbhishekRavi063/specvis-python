@@ -17,7 +17,8 @@ not end show as "not finished"). :func:`continue_settings` reads a stopped run b
 where it stopped, saving everything (old and new trials) in a new folder.
 
 **Default since 7 Dec: forced choice with a 2-down-1-up staircase** (Aflah: 2 right in a
-row -> 4 dB fainter, 1 wrong -> 4 dB stronger, 2 dB after the first reversal; stop after 8
+row -> 2 dB fainter, 1 wrong -> 2 dB stronger, 1 dB after the first reversal -- contrast
+x1.585 then x1.259, which Aflah wrote "4 then 2" in the app's old 20 log10 dB; stop after 8
 reversals, threshold = mean of the last 6, ~71 % correct; see
 :mod:`specvis.threshold.updown`). It starts at the strongest contrast and 3 wrong answers
 there end it as "not seen at maximum" (our suggestions, so a spot blind to one frequency
@@ -85,7 +86,8 @@ from ..core.geometry import PhysicalScreen
 from ..core.luminance import LuminanceCalibration
 from ..stimulus.backend import StimulusBackend, Texture, frame_timing_summary
 from ..threshold.base import Termination
-from ..threshold.full_threshold import FullThresholdLocation, FullThresholdSettings, to_db
+from ..core.contrast_db import DB_SCALE, FORMULA as DB_FORMULA, to_db
+from ..threshold.full_threshold import FullThresholdLocation, FullThresholdSettings
 from ..threshold.updown import UpDownLocation, UpDownSettings
 from ..threshold.zest import ZestLocationThreshold, ZestSettings
 from .block2 import (ANSWER_KEYS, BLIND_SPOT, HORIZONTAL, NOT_SEEN, ORIENTATION_DEG,
@@ -151,24 +153,30 @@ class FlickerSettings(Block2Settings):
     #: Catch trials as a share of the patches, 4-2 only (our suggestion: 5 %; Block 1's
     #: rate). Forced choice has none: a blank trial would only force a guess.
     catch_fraction: float = 0.05
-    #: The Full Threshold staircase (contrast dB: steps 8 then 4 = Humphrey 4-2).
-    coarse_step_db: float = 8.0
-    fine_step_db: float = 4.0
-    retest_db: float = 8.0
+    #: The Full Threshold staircase (contrast dB = 10 log10(1/C): steps 4 then 2 = contrast
+    #: x2.512 then x1.585, the Humphrey 4-2; written 8-4-8 before 8 Dec, same patches).
+    coarse_step_db: float = 4.0
+    fine_step_db: float = 2.0
+    retest_db: float = 4.0
     max_presentations: int = 30
+    #: dB per factor of 10 in contrast (core.contrast_db): 10 since 8 Dec 2026. Saved in
+    #: session.json, so a stopped run from before (20 x log10, no db_scale) is never
+    #: continued with its dB numbers misread.
+    db_scale: float = DB_SCALE
     #: Start each staircase at the spot's Block 1 threshold (off: at the highest contrast).
     start_from_block1: bool = True
     #: Forced-choice ZEST (our suggestion, from simulated people on 6 Dec: 12 answers give
     #: about +-4 dB, no bias). Weibull slope 3.5 (QUEST's usual), guess 50 % (two
-    #: directions), lapse 3 %; prior: Block 1's threshold, SD 14 dB, 20 % flat; the first
+    #: directions), lapse 3 %; prior: Block 1's threshold, SD 7 dB, 20 % flat; the first
     #: 2 patches at the maximum, and up to 6 more answers when the result is within 6 dB
-    #: of the maximum. A spot Block 1 saw but that is blind to a frequency is then called
+    #: (20 log10; 3 dB today) of the maximum. dB here are 10 log10 since 8 Dec: the SDs
+    #: were 3 and 14 in 20 log10 dB -- the same in log10 contrast (0.15 and 0.7). A spot Block 1 saw but that is blind to a frequency is then called
     #: "not seen at maximum" ~80-90 % of the time (95 % when Block 1 did not see it either);
     #: a seen spot is called that <= 4 % of the time, near the maximum.
     zest_max_trials: int = 12
     zest_min_trials: int = 6
-    zest_sd_stop_db: float = 3.0
-    zest_prior_sd_db: float = 14.0
+    zest_sd_stop_db: float = 1.5
+    zest_prior_sd_db: float = 7.0
     zest_first_at_max: int = 2
     zest_extra_near_top: int = 6
     zest_slope: float = 3.5
@@ -181,14 +189,16 @@ class FlickerSettings(Block2Settings):
     practice_pass: int = 6
     practice_ecc_deg: float = 3.0
 
-    #: 2-down-1-up (Aflah, 7 Dec): 2 right in a row -> 4 dB fainter, 1 wrong -> 4 dB
-    #: stronger, 2 dB after the first reversal (contrast dB, as written). Stop after 8
+    #: 2-down-1-up (Aflah, 7 Dec): 2 right in a row -> one step fainter, 1 wrong -> one step
+    #: stronger, the smaller step after the first reversal. Aflah wrote "4 dB then 2 dB"
+    #: when the app's dB was 20 log10; since 8 Dec (10 log10) the same patches are 2 then
+    #: 1 dB (contrast x1.585 then x1.259). Keeping these steps is Aflah's open question. Stop after 8
     #: reversals, threshold = mean of the last 6 (user's choice, 7 Dec; ~71 % correct).
     #: Our suggestions, from simulated people: start at the strongest contrast (from Block
     #: 1's threshold a spot blind to one frequency was found "not seen" only ~45 % of the
     #: time; from the top ~93 %) and 3 wrong at the strongest = "not seen at maximum".
-    ud_coarse_db: float = 4.0
-    ud_fine_db: float = 2.0
+    ud_coarse_db: float = 2.0
+    ud_fine_db: float = 1.0
     ud_reversals: int = 8
     ud_use_last: int = 6
     ud_max_trials: int = 60
@@ -223,6 +233,9 @@ class FlickerSettings(Block2Settings):
             raise SessionError(f"flicker must be one of {list(FLICKERS)}")
         if self.method not in METHODS:
             raise SessionError(f"method must be one of {list(METHODS)}")
+        if self.db_scale != DB_SCALE:
+            raise SessionError(f"settings in {self.db_scale:g} x log10 dB, not today's "
+                               f"{DB_SCALE:g} x log10")
         if self.method == UPDOWN_FC:
             try:
                 self.updown().validate()
@@ -283,7 +296,7 @@ class FlickerSettings(Block2Settings):
                             guess=0.5, lapse=self.zest_lapse,
                             min_trials=self.zest_min_trials,
                             max_trials=self.zest_max_trials,
-                            sd_stop=self.zest_sd_stop_db / 20.0,
+                            sd_stop=self.zest_sd_stop_db / DB_SCALE,
                             quick_blind_trigger=2.0,       # off: see ceiling_stop_prob
                             ceiling_stop_prob=self.zest_blind_prob,
                             beyond_top_log=0.5,
@@ -305,7 +318,7 @@ class FlickerSettings(Block2Settings):
         if self.forced_choice_zest:
             loc = ZestLocationThreshold(self.zest(top, floor))
             loc.set_prior(math.log10(max(floor, min(start, top))),
-                          sd_log=self.zest_prior_sd_db / 20.0, flat_weight=0.2)
+                          sd_log=self.zest_prior_sd_db / DB_SCALE, flat_weight=0.2)
             return loc
         loc = FullThresholdLocation(self.staircase(top, floor), start_contrast=start)
         loc.set_start(start)
@@ -922,6 +935,12 @@ def continue_settings(folder) -> Tuple[FlickerSettings, List[dict]]:
         d[k] = v
     if "method" not in (meta.get("settings") or {}):
         d["method"] = STAIRCASE_42          # saved before forced choice (6 Dec)
+    if "db_scale" not in (meta.get("settings") or {}):
+        # Saved before 8 Dec 2026: its staircase settings and every contrast_db in its
+        # trials are 20 x log10 numbers. Replaying them as today's dB would be wrong.
+        raise SessionError(f"{folder.name} was saved with the old dB formula (20 x log10, "
+                           "before 8 Dec 2026), so it cannot be continued: run the block "
+                           "again")
     d["setup"] = True
     return FlickerSettings(**d), rows
 
@@ -1022,6 +1041,7 @@ def write_outputs(outcome: FlickerOutcome, directory: pathlib.Path,
                 places=[dataclasses.asdict(p) for p in s.places()],
                 measured_refresh_hz=round(outcome.refresh_hz, 3), rates=outcome.rates,
                 frame_timing=frame_timing_summary(outcome.rows, outcome.refresh_hz),
+                db_formula=DB_FORMULA,
                 background_cd_m2=round(outcome.background_cd_m2, 3),
                 contrast_range=outcome.contrast_range,
                 calibration=dict(source=outcome.calibration_source,

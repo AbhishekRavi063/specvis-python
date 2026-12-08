@@ -13,10 +13,10 @@ Field Analyzer (Bebie, Fankhauser & Spahr 1976; Johnson, Chauhan & Shapiro 1993)
    than ``retest_db`` from the start, run a second staircase starting at that result;
    its result is the final one.
 
-**Units.** Here dB is *contrast* dB, ``-20 log10(contrast)`` (larger = fainter), so one
-Humphrey dB of light (``-10 log10``) is about **two** of ours. The defaults are the
-Humphrey's sizes in our units: steps 8 then 4 (Humphrey 4 then 2), second staircase
-when more than 8 from the start (Humphrey 4).
+**Units.** Here dB is *contrast* dB, ``10 log10(1/contrast)`` (larger = fainter; see
+:mod:`specvis.core.contrast_db`). The defaults are the Humphrey's sizes: steps 4 then 2
+(contrast x2.512 then x1.585), second staircase when more than 4 from the start. Before
+8 Dec 2026 the same steps were written 8-4 (20 log10).
 
 No table of normal values is needed: the start comes from the growth pattern (the
 perimetry procedure supplies it from finished neighbours, or a fixed start).
@@ -33,26 +33,19 @@ from typing import List, Optional
 
 import numpy as np
 
+from ..core.contrast_db import db_to_log10, from_db, to_db  # noqa: F401 (to_db/from_db: used by importers)
 from .base import LocationThreshold, Result, Termination
 
 FULL_THRESHOLD = "Full Threshold (4-2)"
-
-
-def to_db(contrast: float) -> float:
-    return -20.0 * math.log10(contrast)
-
-
-def from_db(db: float) -> float:
-    return 10.0 ** (-db / 20.0)
 
 
 @dataclass(frozen=True)
 class FullThresholdSettings:
     min_contrast: float = 0.001
     max_contrast: float = 1.0
-    coarse_step_db: float = 8.0         # Humphrey 4 dB of light
-    fine_step_db: float = 4.0           # Humphrey 2 dB of light
-    retest_db: float = 8.0              # Humphrey 4 dB of light
+    coarse_step_db: float = 4.0         # contrast x2.512 (Humphrey 4)
+    fine_step_db: float = 2.0           # contrast x1.585 (Humphrey 2)
+    retest_db: float = 4.0              # Humphrey 4
     max_presentations: int = 30         # safety net only; OPI has none
 
     def validate(self) -> None:
@@ -90,7 +83,7 @@ class FullThresholdLocation(LocationThreshold):
         if self._trials:
             raise RuntimeError("the start can only be set before the first presentation")
         self.start_db = self._clip(to_db(min(max(contrast, 1e-6), 1.0)))
-        self.prior_centre_log = -self.start_db / 20.0
+        self.prior_centre_log = db_to_log10(self.start_db)
         self._begin(self.start_db)
 
     def _begin(self, start_db: float) -> None:
@@ -183,7 +176,7 @@ class FullThresholdLocation(LocationThreshold):
     def estimate_log(self) -> float:
         """The best value so far: the last level seen, else the current level."""
         db = self._last_seen_db if self._last_seen_db is not None else self._level_db
-        return -db / 20.0
+        return db_to_log10(db)
 
     posterior_sd = float("nan")       # a staircase has no posterior
     probing = False

@@ -7,8 +7,10 @@ The rule (Aflah, 7 Dec 2026):
 * from the first reversal on the step is ``fine_step_db`` (the reversing move itself
   already uses it, as in Block 1's Full Threshold 4-2).
 
-Steps are in the app's **contrast dB**, ``-20 log10(contrast)`` (larger = fainter): 4 then
-2 as written (user's choice, 7 Dec).
+Steps are in the app's **contrast dB**, ``10 log10(1/contrast)`` (larger = fainter; core.
+contrast_db): 2 then 1, i.e. contrast x1.585 then x1.259. Aflah wrote "4 then 2" on 7 Dec,
+when the app's dB was 20 log10; 8 Dec the dB formula changed and these numbers were halved
+so the patches stay the same. Whether to keep these steps is Aflah's open question.
 
 A 2-down-1-up staircase settles where two right answers in a row are as likely as one
 wrong one: p(correct)^2 = 0.5, i.e. **about 71 % correct** (Levitt 1971, J Acoust Soc Am
@@ -38,7 +40,7 @@ from typing import List, Optional
 import numpy as np
 
 from .base import LocationThreshold, Result, Termination
-from .full_threshold import from_db, to_db
+from ..core.contrast_db import db_to_log10, from_db, to_db
 
 UP_DOWN = "2-down-1-up"
 
@@ -47,8 +49,8 @@ UP_DOWN = "2-down-1-up"
 class UpDownSettings:
     min_contrast: float = 0.001
     max_contrast: float = 1.0
-    coarse_step_db: float = 4.0
-    fine_step_db: float = 2.0
+    coarse_step_db: float = 2.0         # contrast x1.585 (was "4" in 20 log10 dB)
+    fine_step_db: float = 1.0           # contrast x1.259 (was "2")
     reversals: int = 8
     use_last: int = 6
     max_trials: int = 50
@@ -77,7 +79,7 @@ class UpDownLocation(LocationThreshold):
         self.hi_db = to_db(s.min_contrast)          # faintest patch
         self.grid = np.array([math.log10(s.min_contrast), math.log10(s.max_contrast)])
         self.start_db = self._clip(to_db(min(max(start_contrast, 1e-6), 1.0)))
-        self.prior_centre_log = -self.start_db / 20.0
+        self.prior_centre_log = db_to_log10(self.start_db)
         self._level_db = self.start_db
         self._run_correct = 0                       # correct answers in a row
         self._direction = 0                         # +1 = last move fainter, -1 stronger
@@ -171,7 +173,7 @@ class UpDownLocation(LocationThreshold):
     @property
     def estimate_log(self) -> float:
         db = self._threshold_db()
-        return -(db if db is not None else self._level_db) / 20.0
+        return db_to_log10(db if db is not None else self._level_db)
 
     posterior_sd = float("nan")
     probing = False

@@ -62,6 +62,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from ..core.contrast_db import (DB_SCALE, FORMULA as DB_FORMULA, from_db, to_db,
+                                upgrade_settings as upgrade_db_settings)
 from ..core.flatfield import NO_FLAT_FIELD, describe as describe_flat_field
 from ..core.gabor import (GaborParameters, dither_8bit, measure_contrast,
                           minimum_renderable_contrast, nominal_contrast, render_brightness,
@@ -221,7 +223,7 @@ class PerimetrySettings:
     post_process: bool = True             # re-estimate with the measured false-answer rates
     #: The practice block after the calibration and instructions (1 Dec, late): this
     #: many trials (0-10; 0 = none) of the test patch near the + -- about half at the
-    #: strongest contrast, half 12 dB fainter, plus 1-2 blanks -- with feedback after
+    #: strongest contrast, half 6 dB fainter, plus 1-2 blanks -- with feedback after
     #: each. Never used in thresholds or the reliability checks.
     practice_trials: int = 8
     break_every_trials: int = 60
@@ -303,7 +305,7 @@ class PerimetrySettings:
     #: healthy blind spot is the control for patients' blind-field answers. Needs
     #: blind_spot_map. Contrasts: dB below the strongest the screen can show.
     blind_spot_probe: bool = False
-    blind_spot_probe_db_below_max: Tuple[float, ...] = (0.0, 6.0, 12.0, 18.0)
+    blind_spot_probe_db_below_max: Tuple[float, ...] = (0.0, 3.0, 6.0, 9.0)
     blind_spot_probe_trials: int = 20         # per contrast, at the blind spot
     blind_spot_probe_control_trials: int = 5  # per contrast, at the mirror point
     #: Stricter than the test's: the blind spot is only ~5 x 7 deg, so a small eye
@@ -437,9 +439,13 @@ class PerimetrySettings:
     #: dithered). No normal values are needed; the start does not change the results
     #: (simulation), only the time. A positive value is used as given.
     ft_start_contrast: float = 0.0
-    ft_coarse_step_db: float = 8.0        # contrast dB; = Humphrey 4 dB of light
-    ft_fine_step_db: float = 4.0          # = Humphrey 2 dB
-    ft_retest_db: float = 8.0             # second staircase if this far from the start
+    ft_coarse_step_db: float = 4.0        # contrast dB: x2.512 (Humphrey 4)
+    ft_fine_step_db: float = 2.0          # x1.585 (Humphrey 2)
+    ft_retest_db: float = 4.0             # second staircase if this far from the start
+    #: dB per factor of 10 in contrast (core.contrast_db): 10 since 8 Dec 2026. Saved so
+    #: settings from before (20, or missing) are converted when loaded, never misread:
+    #: an old "8 dB" step read as today's dB would be x6.3 instead of x2.512.
+    db_scale: float = DB_SCALE
     ft_max_presentations: int = 30        # safety net per point
     #: NOT part of the Humphrey/OPI method (our suggestion, off by default): a point
     #: whose finished neighbours are all blind starts at the maximum contrast.
@@ -498,6 +504,9 @@ class PerimetrySettings:
         if self.strong_check_max_ecc_deg <= 0:
             raise SessionError("the strong checks' largest distance from the + must be "
                                "above 0")
+        if self.db_scale != DB_SCALE:
+            raise SessionError(f"settings in {self.db_scale:g} x log10 dB: load them with "
+                               "settings_from_dict, which converts them")
         worn = (self.correction or {}).get("worn", "")
         if worn and worn not in CORRECTIONS:
             raise SessionError(f"the correction worn must be one of {list(CORRECTIONS)}")
@@ -594,9 +603,9 @@ def contrast_range_db(settings: PerimetrySettings, calibration: LuminanceCalibra
     step = minimum_renderable_contrast(calibration, mean)
     faint = settings.zest.min_contrast if settings.dithering else max(step, settings.zest.min_contrast)
     strong = max(strong, faint)
-    s_db, f_db = -20 * math.log10(strong), -20 * math.log10(faint)
+    s_db, f_db = to_db(strong), to_db(faint)
     return dict(strongest_db=round(s_db, 2), faintest_db=round(f_db, 2),
-                middle_db=round((s_db + f_db) / 2, 2), grey_step_db=round(-20 * math.log10(step), 2),
+                middle_db=round((s_db + f_db) / 2, 2), grey_step_db=round(to_db(step), 2),
                 strongest_contrast=strong, faintest_contrast=faint,
                 background_cd_m2=round(mean, 3), calibrated=calibration.calibrated)
 
@@ -960,6 +969,8 @@ def settings_to_dict(settings: PerimetrySettings) -> dict:
 def settings_from_dict(values: dict) -> PerimetrySettings:
     """The inverse of :func:`settings_to_dict`. Unknown keys are ignored and missing
     ones keep their defaults, so settings files from older versions still load."""
+    # dB values saved before 8 Dec 2026 (20 x log10, no db_scale) are halved here.
+    values = upgrade_db_settings(values)
     known = {f.name for f in dataclasses.fields(PerimetrySettings)}
     kwargs = {k: v for k, v in values.items() if k in known}
     if "blind_spot_map_directions" not in values:
@@ -1061,9 +1072,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
     ft_settings = dataclasses.replace(settings.full_threshold_settings(),
                                       max_contrast=db_range["strongest_contrast"])
     ft_start = (settings.ft_start_contrast if settings.ft_start_contrast
-                else 10 ** (-db_range["middle_db"] / 20))
+                else from_db(db_range["middle_db"]))
     ft_start = min(ft_settings.max_contrast, max(ft_settings.min_contrast, ft_start))
-    db_range["ft_start_db"] = round(-20 * math.log10(ft_start), 2)
+    db_range["ft_start_db"] = round(to_db(ft_start), 2)
     db_range["ft_start_rule"] = ("given" if settings.ft_start_contrast
                                  else "middle of the measurable range")
     noise = np.random.default_rng(rng.randrange(2 ** 32))
@@ -2445,7 +2456,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             return
         cx, cy = blind_spot_map["centre_xy"]
         strongest = float(db_range["strongest_contrast"])
-        levels = [(float(db), strongest * 10 ** (-float(db) / 20.0))
+        levels = [(float(db), strongest * from_db(float(db)))
                   for db in settings.blind_spot_probe_db_below_max]
         plan = ([("blind_spot", cx, cy, db, c) for db, c in levels
                  for _ in range(settings.blind_spot_probe_trials)] +
@@ -2511,18 +2522,18 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
 
     practice_note: Dict[str, object] = {}
     visibility: Dict[str, object] = {}
-    PRACTICE_MEDIUM_DB = 12.0          # the fainter practice patches: 12 dB below the strongest
+    PRACTICE_MEDIUM_DB = 6.0           # the fainter practice patches: 6 dB (x0.25) below the strongest
     FEEDBACK_MS = 800.0
 
     def practice_trials_plan() -> List[Tuple[Optional[float], Optional[float], float]]:
         """(x, y, contrast) per practice trial; (None, None, 0) = a blank. Test points
         within strong_check_max_ecc_deg of the +, round the four quadrants, never in the
         blind spot (the grid's blind-spot points are not test points); about half at
-        the strongest contrast, half 12 dB fainter; 1 blank (2 from 6 trials on)."""
+        the strongest contrast, half 6 dB fainter; 1 blank (2 from 6 trials on)."""
         n = settings.practice_trials
         blanks = 0 if n < 2 else (1 if n < 6 else 2)
         strongest = float(db_range["strongest_contrast"])
-        medium = strongest * 10 ** (-PRACTICE_MEDIUM_DB / 20.0)
+        medium = strongest * from_db(PRACTICE_MEDIUM_DB)
         near = [p for p in points if math.hypot(p.x_deg, p.y_deg)
                 <= settings.strong_check_max_ecc_deg + 1e-9]
         near = near or sorted(points, key=lambda p: math.hypot(p.x_deg, p.y_deg))[:4]
@@ -2947,7 +2958,7 @@ def summary_rows(outcome: PerimetryOutcome, table: Optional[PriorTable] = None) 
             valid=r.valid,
             threshold_contrast=round(r.value, 5) if r.valid else "",
             threshold_log10=round(math.log10(r.value), 4) if r.valid else "",
-            threshold_db=round(-20 * math.log10(r.value), 2) if r.valid else "",
+            threshold_db=round(to_db(r.value), 2) if r.valid else "",
             estimate_contrast=round(10 ** p.zest.estimate_log, 5) if p.zest.trials else "",
             posterior_sd_log10=_sd(p) if p.zest.trials else "",
             trials=r.trials, termination=r.termination.value, note=r.note,
@@ -3091,6 +3102,7 @@ def _meta(outcome: PerimetryOutcome) -> dict:
         fixation_monitor=outcome.fixation_monitor, gaze_check=outcome.gaze_check,
         measured_refresh_hz=outcome.measured_refresh_hz,
         frame_timing=frame_timing_summary(outcome.trial_rows, outcome.measured_refresh_hz),
+        db_formula=DB_FORMULA,
         screen=dict(resolution=[outcome.screen.resolution_x, outcome.screen.resolution_y],
                     width_mm=outcome.screen.width_mm, height_mm=outcome.screen.height_mm,
                     viewing_distance_mm=outcome.screen.viewing_distance_mm,

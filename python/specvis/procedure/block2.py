@@ -53,6 +53,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from ..core.contrast_db import to_db
+
 from ..core.flatfield import NO_FLAT_FIELD, describe as describe_flat_field
 from ..core.gabor import GaborParameters, render_brightness
 from ..core.geometry import PhysicalScreen
@@ -114,8 +116,11 @@ def load_block1(folder) -> Tuple[List[Place], dict]:
         name = f"({x:+g}, {y:+g})"
         valid = str(r.get("valid")) == "True" and r.get("threshold_contrast")
         if valid and r.get("category") in ("seen", "weak"):
-            places.append(Place(name, x, y, THRESHOLD, float(r["threshold_contrast"]),
-                                r.get("threshold_db", ""), r.get("category", "")))
+            # The dB from the contrast, in today's formula (core.contrast_db): a Block 1
+            # run saved before 8 Dec wrote 20 x log10 numbers in threshold_db.
+            c = float(r["threshold_contrast"])
+            places.append(Place(name, x, y, THRESHOLD, c, f"{round(to_db(c), 2):g}",
+                                r.get("category", "")))
         else:
             places.append(Place(name, x, y, NOT_SEEN, 0.0, r.get("category", ""),
                                 r.get("category", "") or "not seen"))
