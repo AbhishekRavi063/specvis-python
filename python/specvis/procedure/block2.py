@@ -103,8 +103,8 @@ def load_block1(folder) -> Tuple[List[Place], dict]:
     """Places and contrasts from one Block 1 run (its summary.csv and session.json)."""
     folder = pathlib.Path(folder)
     try:
-        meta = json.loads((folder / "session.json").read_text())
-        with open(folder / "summary.csv", newline="") as f:
+        meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+        with open(folder / "summary.csv", newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
     except (OSError, ValueError) as e:
         raise SessionError(f"cannot read the Block 1 run in {folder}: {e}")
@@ -298,7 +298,7 @@ def latest_block1(participant: str, eye: Optional[str], root) -> Optional[pathli
             if not (len(rest) == 15 and rest[8] == "_" and rest.replace("_", "").isdigit()):
                 continue
             try:
-                meta = json.loads((d / "session.json").read_text())
+                meta = json.loads((d / "session.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
             if meta.get("aborted") or not (d / "summary.csv").exists():
@@ -811,8 +811,11 @@ def run_block2(settings: Block2Settings, backend: StimulusBackend,
 def _write_csv(path: pathlib.Path, rows: Sequence[dict]) -> None:
     if not rows:
         return
-    with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+    # Every column any row has, in first-seen order: a continued run starts with the old
+    # run's rows, which may lack columns added later (7 Dec 2026: the frame-timing ones).
+    fields = list(dict.fromkeys(k for r in rows for k in r))
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields, restval="")
         w.writeheader()
         w.writerows(rows)
 
@@ -843,7 +846,7 @@ def write_outputs(outcome: Block2Outcome, directory: pathlib.Path,
                                "requested_hz, is what was on the screen.",
                                "Thresholds come from Block 1's 45-degree patch; these "
                                "patches are horizontal and vertical."])
-    (directory / "session.json").write_text(json.dumps(meta, indent=2, default=str))
+    (directory / "session.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
     return directory
 
 
@@ -890,9 +893,9 @@ def results_by_group(folder) -> Dict[str, object]:
     and the false presses on catch trials. Trials that did not count (eye off the +,
     no answer in forced choice) are left out, as in summary.csv."""
     folder = pathlib.Path(folder)
-    meta = json.loads((folder / "session.json").read_text())
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     group_of = {p["name"]: _group(p) for p in meta.get("places", [])}
-    with open(folder / "trials.csv", newline="") as f:
+    with open(folder / "trials.csv", newline="", encoding="utf-8") as f:
         trials = list(csv.DictReader(f))
     conditions: List[str] = []
     for t in trials:

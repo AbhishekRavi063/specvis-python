@@ -29,6 +29,10 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from specvis.console import use_utf8_console  # noqa: E402
+
+use_utf8_console()
+
 from specvis.procedure.block2 import (Block2Settings, results_text, run_block2,  # noqa: E402
                                       write_outputs)
 from specvis.procedure.fixation import FIX_MOUSE, FIX_NONE, FIX_TRACKER  # noqa: E402

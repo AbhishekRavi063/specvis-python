@@ -117,7 +117,7 @@ class GaborPresentationLog:
         if not self._entries:
             return
         path = pathlib.Path(directory) / "gabor_presentations.csv"
-        with path.open("w", newline="") as handle:
+        with path.open("w", newline="", encoding="utf-8") as handle:
             handle.write(self.text())
 
     def summarise(self) -> str:

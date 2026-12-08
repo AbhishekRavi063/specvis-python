@@ -13,6 +13,10 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from specvis.console import use_utf8_console  # noqa: E402
+
+use_utf8_console()
+
 if __name__ == "__main__":
     if "--simple" in sys.argv:
         from specvis.app.main_window import main

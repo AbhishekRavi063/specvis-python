@@ -576,13 +576,13 @@ class FitDialog(QDialog):
 def _summary_rows(info: store.SessionInfo) -> List[dict]:
     if not info.summary_path.exists():
         return []
-    with info.summary_path.open() as f:
+    with info.summary_path.open(encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
 def _session_meta(info: store.SessionInfo) -> dict:
     try:
-        return json.loads((info.folder / "session.json").read_text())
+        return json.loads((info.folder / "session.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -1375,9 +1375,9 @@ class FlickerResultsWidget(QWidget):
         super().__init__()
         v = QVBoxLayout(self)
         try:
-            with open(folder / "overall.csv", newline="") as f:
+            with open(folder / "overall.csv", newline="", encoding="utf-8") as f:
                 rows = list(csv.DictReader(f))
-            meta = json.loads((folder / "session.json").read_text())
+            meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
         except (OSError, ValueError, KeyError) as e:
             v.addWidget(_label(f"Block 2 results could not be read: {e}"))
             return
@@ -1426,7 +1426,7 @@ class FlickerResultsWidget(QWidget):
 def block2_results_widget(folder: pathlib.Path) -> QWidget:
     """The right results view for a Block 2 folder (flicker or the old stripes test)."""
     try:
-        kind = json.loads((pathlib.Path(folder) / "session.json").read_text()).get("kind")
+        kind = json.loads((pathlib.Path(folder) / "session.json").read_text(encoding="utf-8")).get("kind")
     except (OSError, ValueError, AttributeError):
         kind = None
     if kind == "flicker":
@@ -2177,7 +2177,7 @@ class SpecvisWindow(QMainWindow):
                     best = f
         if best is not None:
             try:
-                hz = float(json.loads(best.read_text()).get("measured_refresh_hz") or 0)
+                hz = float(json.loads(best.read_text(encoding="utf-8")).get("measured_refresh_hz") or 0)
                 if hz > 0:
                     return hz, f"measured in {best.parent.name}"
             except (OSError, ValueError):
@@ -2729,7 +2729,7 @@ class SpecvisWindow(QMainWindow):
 
     def _write_job(self) -> pathlib.Path:
         path = self._job_dir / "job.json"
-        path.write_text(json.dumps(self.job(), indent=2))
+        path.write_text(json.dumps(self.job(), indent=2), encoding="utf-8")
         result = path.with_suffix(".result.json")
         if result.exists():
             result.unlink()
@@ -2786,7 +2786,7 @@ class SpecvisWindow(QMainWindow):
         self.state_circle.setText("Done")
         self.state_circle.setStyleSheet("background: #33CC33;")
         try:
-            result = json.loads(job_path.with_suffix(".result.json").read_text())
+            result = json.loads(job_path.with_suffix(".result.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.status.setText("The test ended without a result (see the log).")
             return
@@ -2886,13 +2886,13 @@ class SpecvisWindow(QMainWindow):
                 screen=self.f_screen.currentIndex(), fullscreen=self.f_fullscreen.isChecked(),
                 settings_name=self.settings_name, settings=settings_to_dict(self.settings),
                 test=self.test, block2=self._block2_saved()),
-                indent=2))
+                indent=2), encoding="utf-8")
         except OSError:
             pass
 
     def _load_last(self) -> None:
         try:
-            last = json.loads(self.last_file.read_text())
+            last = json.loads(self.last_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self._write()
             return
@@ -2934,7 +2934,7 @@ ERROR_LOG = store.DATA_DIR / "app_errors.log"
 def log_error(text: str) -> None:
     try:
         ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with ERROR_LOG.open("a") as f:
+        with ERROR_LOG.open("a", encoding="utf-8") as f:
             f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')}\n{text}")
     except OSError:
         pass

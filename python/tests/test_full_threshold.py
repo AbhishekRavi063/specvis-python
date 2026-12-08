@@ -214,8 +214,8 @@ require(flashes[True] < 0.8 * flashes[False],
 
 with tempfile.TemporaryDirectory() as tmp:
     folder = write_outputs(out, pathlib.Path(tmp) / "FT")
-    meta = json.loads((folder / "session.json").read_text())
-    summary = (folder / "summary.csv").read_text()
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    summary = (folder / "summary.csv").read_text(encoding="utf-8")
     require("Full Threshold" in json.dumps(meta), "session.json names the method")
     require("Full Threshold" in summary and "nan" not in summary,
             "summary.csv names the method; no 'nan' for the missing ZEST SD")
@@ -271,7 +271,7 @@ o, _ = run(healthy, 22, settings_overrides=dict(LAB, ft_start_contrast=0.1))
 require(o.contrast_range["ft_start_rule"] == "given" and abs(o.contrast_range["ft_start_db"] - 20) < 0.01,
         "a given start is used as given (0.1 = 20 dB)")
 with tempfile.TemporaryDirectory() as tmp:
-    meta = json.loads((write_outputs(o, pathlib.Path(tmp) / "R") / "session.json").read_text())
+    meta = json.loads((write_outputs(o, pathlib.Path(tmp) / "R") / "session.json").read_text(encoding="utf-8"))
     require(meta["grid"] == H24_2 and "middle_db" in meta["contrast_range"],
             "session.json records the grid and the dB range")
 

@@ -30,7 +30,9 @@ SAME_PORT = ("test_tracker_calibration", "test_safeguards", "test_photometer_and
 
 def run_one(test: pathlib.Path):
     t0 = time.perf_counter()
-    result = subprocess.run([sys.executable, str(test)], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, str(test)], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace",
+                            env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     return test, result, time.perf_counter() - t0
 
 

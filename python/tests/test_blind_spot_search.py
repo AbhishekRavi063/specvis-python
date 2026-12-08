@@ -105,13 +105,13 @@ print("8. saved and drawn")
 out, _ = run(healthy, 60, blind_spot=moved)
 with tempfile.TemporaryDirectory() as d:
     folder = write_outputs(out, pathlib.Path(d) / "s")
-    meta = json.loads((folder / "session.json").read_text())
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     used = meta["blind_spot"]["used_xy"]
     require(used == out.blind_spot_search["found_xy"], f"session.json: used {used}")
     require(meta["blind_spot"]["average_xy"] == [15.5, -1.5], "session.json: average kept")
     require(_blind_spot(meta)[0] == tuple(used), "the map draws the found position")
     require((folder / "map.png").exists() and (folder / "contour_map.png").exists(), "maps drawn")
-    kinds = (folder / "trials.csv").read_text()
+    kinds = (folder / "trials.csv").read_text(encoding="utf-8")
     require(BLIND_SPOT_SEARCH in kinds and SEARCH_CHECK in kinds, "search flashes in trials.csv")
 
 sys.exit(0 if ok else 1)

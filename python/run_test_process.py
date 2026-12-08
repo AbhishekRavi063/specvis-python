@@ -39,6 +39,10 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from specvis.console import use_utf8_console  # noqa: E402
+
+use_utf8_console()
+
 from specvis.app.store import (BLOCK2_DIR, PERIMETRY_DIR, PRIOR_TABLE_FILE,  # noqa: E402
                                BlindSpotStore)
 from specvis.core.luminance import LuminanceCalibration  # noqa: E402
@@ -190,7 +194,7 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
     result: dict = {"test": test}
 
     def finish(code: int = 0) -> int:
-        result_path.write_text(json.dumps(result))
+        result_path.write_text(json.dumps(result), encoding="utf-8")
         return code
 
     def refuse(problem: str) -> int:
@@ -438,7 +442,7 @@ def main(argv) -> int:
         print(__doc__)
         return 2
     job_path = pathlib.Path(argv[1])
-    job = json.loads(job_path.read_text())
+    job = json.loads(job_path.read_text(encoding="utf-8"))
     if argv[0] == "check":
         return run_check(job)
     return run_test(job, job_path.with_suffix(".result.json"))

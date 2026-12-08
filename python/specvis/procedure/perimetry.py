@@ -3135,7 +3135,7 @@ def write_outputs(outcome: PerimetryOutcome, directory: pathlib.Path,
     def write_csv(name: str, rows: Sequence[dict]) -> None:
         if not rows:
             return
-        with (directory / name).open("w", newline="") as f:
+        with (directory / name).open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
@@ -3149,7 +3149,7 @@ def write_outputs(outcome: PerimetryOutcome, directory: pathlib.Path,
     write_csv("blind_spot_probe.csv", outcome.probe_rows)
     write_csv("blind_spot_probe_summary.csv", probe_summary(outcome.probe_rows))
     (directory / "session.json").write_text(
-        json.dumps(_meta(outcome), indent=2, default=str) + "\n")
+        json.dumps(_meta(outcome), indent=2, default=str) + "\n", encoding="utf-8")
     from specvis.procedure import maps
     maps.save_session_maps(directory)          # map.png and contour_map.png
     return directory

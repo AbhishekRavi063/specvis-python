@@ -144,7 +144,7 @@ shown = []
 
 
 def fake_launch(mode, job_path, on_done):
-    job = json.loads(job_path.read_text())
+    job = json.loads(job_path.read_text(encoding="utf-8"))
     s, cal = run_test_process.settings_and_calibration(job)
     # This observer is hemianopic; about 1 staircase session in 20 then fails the strong-
     # check (miss) test by chance (a lucky press on a blind point). Seeds that pass are used
@@ -154,7 +154,7 @@ def fake_launch(mode, job_path, on_done):
     out = run_perimetry(s, backend, calibration=cal, rng=random.Random(5), show_instructions=False)
     folder = write_outputs(out, pdir / f"{s.participant_id}_{s.eye}_2026110{len(shown)}_1200")
     job_path.with_suffix(".result.json").write_text(json.dumps({"folder": str(folder),
-                                                                 "valid": out.valid}))
+                                                                 "valid": out.valid}), encoding="utf-8")
     on_done(0)
 
 
@@ -164,7 +164,7 @@ win.start_test()
 require(len(shown) == 1 and shown[0].valid and shown[0].eye == "R",
         "a test runs (pause pressed once on the way) and comes back valid")
 require(win.b_show.isEnabled() and win.b_repeat.isEnabled(), "Show results / Repeat enabled")
-meta = json.loads((shown[0].folder / "session.json").read_text())
+meta = json.loads((shown[0].folder / "session.json").read_text(encoding="utf-8"))
 require(meta["settings"]["fixation_colour"] == "black", "settings travel into the session")
 win.f_eye.setCurrentIndex(1)
 win.start_test()
@@ -179,7 +179,7 @@ d.redraw()
 require(not d.map_image.pixmap().isNull(), "redraw with Monochromatic, isofactor 2")
 csv_path = root / "map.csv"
 specvis_map.export_map_data(d.rows, csv_path)
-require("contrast_db" in csv_path.read_text(), "export data writes the dB values")
+require("contrast_db" in csv_path.read_text(encoding="utf-8"), "export data writes the dB values")
 pr = PatientResultsDialog(win, "PILOT02", pdir)
 require(pr.table.rowCount() == 2, "patient results list both sessions")
 CompareDialog(win, pr.sessions[0], pr.sessions[1])

@@ -25,6 +25,10 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from specvis.console import use_utf8_console  # noqa: E402
+
+use_utf8_console()
+
 from specvis.procedure.perimetry import (background_for, default_calibration,  # noqa: E402
                                          CENTRAL, FINISH_KEY, FULL,  # noqa: E402
                                          OTHER_EYE_KEY, REPEAT_KEY, PerimetrySettings,
@@ -50,7 +54,7 @@ def _defaults() -> dict:
         "fullscreen": True,
     }
     try:
-        last = json.loads(LAST_SETTINGS.read_text())
+        last = json.loads(LAST_SETTINGS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return values
     for key, value in last.items():
@@ -80,7 +84,7 @@ def ask_settings():
     if not dlg.OK:
         return None, None
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    LAST_SETTINGS.write_text(json.dumps(info, indent=2))
+    LAST_SETTINGS.write_text(json.dumps(info, indent=2), encoding="utf-8")
     settings = PerimetrySettings(
         participant_id=str(info["participant_id"]).strip() or "pilot",
         eye=info["eye_tested"], extent=info["grid"], pilot_mode=bool(info["pilot_mode"]),

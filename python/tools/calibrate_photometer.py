@@ -427,7 +427,7 @@ def main() -> int:
     stem = OUT_DIR / time.strftime("%Y%m%d_%H%M%S")
 
     def write_readings(suffix: str = "") -> None:
-        with open(f"{stem}_readings{suffix}.csv", "w", newline="") as f:
+        with open(f"{stem}_readings{suffix}.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["grey_level", "brightness_pct", "cd_m2", "sd", "repeats"])
             for lv, m, sd in sorted(rows):
@@ -463,7 +463,7 @@ def main() -> int:
                 serial=meter.serial, screen=args.screen, settle_s=args.settle,
                 background_target_cd_m2=args.background_cd, summary=summary,
                 uniformity=places, table=table, created=time.strftime("%Y-%m-%d %H:%M"))
-    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n")
+    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
     if not args.no_save_scale and not args.simulate:
         cal = LuminanceCalibration.from_table(table, args.name)
@@ -487,7 +487,7 @@ def main() -> int:
                         "read, or the monitor crushes its darks (check its Black level / "
                         "Dark boost setting and 'Output dynamic range: Full').")
     info["warnings"] = warnings
-    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n")
+    pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     print("\n=== RESULT", "(SIMULATED - not a real screen)" if args.simulate else "", "===")
     for w_ in warnings:
         print("WARNING:", w_)

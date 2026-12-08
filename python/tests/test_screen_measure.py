@@ -31,7 +31,7 @@ def require(condition, what: str) -> None:
 
 def write_round(path: pathlib.Path, pct: dict) -> pathlib.Path:
     fx, fy = photometry.place_fractions()
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["place", "x_frac", "y_frac", "cd_m2", "pct_vs_centre"])
         for place in photometry.PLACES:

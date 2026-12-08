@@ -895,8 +895,8 @@ def continue_settings(folder) -> Tuple[FlickerSettings, List[dict]]:
     up (its frequencies, timing, Block 1 map), whatever the app is set to now."""
     folder = pathlib.Path(folder)
     try:
-        meta = json.loads((folder / "session.json").read_text())
-        with open(folder / "trials.csv", newline="") as f:
+        meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+        with open(folder / "trials.csv", newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
     except (OSError, ValueError) as e:
         raise SessionError(f"cannot read the stopped run {folder.name}: {e}")
@@ -1037,7 +1037,7 @@ def write_outputs(outcome: FlickerOutcome, directory: pathlib.Path,
                                          "right ~80 % of the time (50 % = guessing)."}.get(
                                     s.method, "Seen = the stripe direction answered right; a "
                                     "wrong answer counts as not seen.")])
-    (directory / "session.json").write_text(json.dumps(meta, indent=2, default=str))
+    (directory / "session.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
     if maps:
         try:
             draw_maps(outcome, directory)

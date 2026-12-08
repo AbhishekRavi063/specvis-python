@@ -92,7 +92,7 @@ def import_map(args, store: flatfield.FlatFieldStore = None, log=print) -> flatf
     for p in paths:                                   # the screen, from a summary if there
         js = p.with_name(p.stem + "_summary.json")
         if js.exists():
-            screen = json.loads(js.read_text()).get("screen", {})
+            screen = json.loads(js.read_text(encoding="utf-8")).get("screen", {})
             break
     m = flatfield.FlatFieldMap(id=flatfield.new_map_id(), name=args.name, places=places,
                                monitor=args.monitor, note=args.note, screen=screen,
@@ -247,7 +247,7 @@ def check(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     stem = out / (f"flatfield_check_{fmap.id}_{time.strftime('%Y%m%d_%H%M%S')}"
                   + ("_PARTIAL" if stopped else ""))
-    with open(f"{stem}.csv", "w", newline="") as f:
+    with open(f"{stem}.csv", "w", newline="", encoding="utf-8") as f:
         wr = csv.DictWriter(f, fieldnames=list(rows[0]))
         wr.writeheader()
         wr.writerows(rows)

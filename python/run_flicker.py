@@ -34,6 +34,10 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from specvis.console import use_utf8_console  # noqa: E402
+
+use_utf8_console()
+
 from specvis.procedure.fixation import FIX_MOUSE, FIX_NONE, FIX_TRACKER  # noqa: E402
 from specvis.procedure.flicker import STAIRCASE_42, UPDOWN_FC, ZEST_FC  # noqa: E402
 from specvis.procedure.flicker import (FLICKERS, FREQUENCIES_OF_BLOCK, ON_OFF,  # noqa: E402

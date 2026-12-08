@@ -59,7 +59,7 @@ def average_map(paths: List[pathlib.Path], name: str, monitor: str = "", note: s
         js = p.with_name(p.stem + "_summary.json")
         if js.exists():
             import json
-            screen = json.loads(js.read_text()).get("screen", {})
+            screen = json.loads(js.read_text(encoding="utf-8")).get("screen", {})
             break
     m = flatfield.FlatFieldMap(
         id=flatfield.new_map_id(), name=name,

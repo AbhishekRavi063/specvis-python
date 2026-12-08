@@ -119,7 +119,7 @@ class PriorTable:
     def save(self, path: pathlib.Path) -> pathlib.Path:
         path = pathlib.Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", newline="") as f:
+        with path.open("w", newline="", encoding="utf-8") as f:
             f.write(f"# ReFreM perimetry normal table. {self.source}\n")
             if self.spatial_frequency_cpd is not None:
                 f.write(f"# stimulus_cpd {self.spatial_frequency_cpd:g}\n")
@@ -139,7 +139,7 @@ class PriorTable:
         path = pathlib.Path(path)
         entries = {}
         cpd = None
-        with path.open() as f:
+        with path.open(encoding="utf-8") as f:
             raw = list(f)
         for line in raw:
             if line.startswith("# stimulus_cpd "):
@@ -168,7 +168,7 @@ def _spatial_frequency(summary_path: pathlib.Path) -> Optional[float]:
     """The session's spatial frequency (c/deg), from the session.json beside it."""
     import json
     try:
-        meta = json.loads((summary_path.parent / "session.json").read_text())
+        meta = json.loads((summary_path.parent / "session.json").read_text(encoding="utf-8"))
         return float(meta["settings"]["spatial_frequency_cpd"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -204,7 +204,7 @@ def build_prior_table(summary_paths: Iterable[pathlib.Path],
                             f"{_spatial_frequency(path):g} c/deg, the table is for "
                             f"{target:g} c/deg (never mix stimuli)")
             continue
-        with path.open() as f:
+        with path.open(encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         if not rows:
             messages.append(f"skipped {path}: empty")
