@@ -31,6 +31,19 @@ DROP_FACTOR = 1.5
 #: Frames used to measure the refresh rate before the first trial.
 REFRESH_PROBE_FRAMES = 240
 
+#: **Text never goes into the stimulus window** (design E, lab PC 8-9 Dec 2026). With
+#: ``useFBO=True`` one ``visual.TextStim`` in a window made every later frame of that
+#: window ~5.5 ms instead of 4.17 at 240 Hz (a "200 ms" patch lasted ~265-280 ms), and
+#: ImageText made the screen flicker grey. tools/text_timing_probe.py case E: text drawn
+#: in a SECOND window that was then closed left the stimulus window at 4.161 ms (199.7 ms
+#: per 48 frames, 0 late frames in 480). So every text screen -- its text, circles and
+#: + -- is drawn in a separate window, opened on first use, kept while text screens follow
+#: one another, and closed before the stimulus window is used again.
+#: The text window has no FBO: text in a window without one stays fast (probe case B), so
+#: the frame-counted message times are kept. (The probe's second window had the FBO; this
+#: difference is untested.)
+TEXT_WINDOW_FBO = False
+
 
 def count_dropped(intervals_ms: Sequence[float], refresh_hz: float) -> int:
     """Frames that took longer than 1.5 refreshes.
@@ -69,6 +82,10 @@ class PsychoPyBackend(StimulusBackend):
         self._measured_refresh = float("nan")
         self._fixation = None
         self._scale = 1.0
+        self._text_win = None               # design E: the window text screens use
+        self._status_cache = None
+        #: How many times the text window was opened (and so closed) this session.
+        self.text_windows_opened = 0
         self.fixation_colour = "white"      # set by the procedure (Specvis step 4)
 
     # -- lifecycle -------------------------------------------------------------
@@ -78,6 +95,8 @@ class PsychoPyBackend(StimulusBackend):
 
         # PsychoPy's colour axis runs -1..1; ours runs 0..1.
         background = background_brightness * 2.0 - 1.0
+        self._open_size = (width_px, height_px)
+        self._background = background
 
         self._win = visual.Window(
             size=(width_px, height_px),
@@ -112,8 +131,8 @@ class PsychoPyBackend(StimulusBackend):
         cleared: the background stays in PsychoPy's frame buffer, and before new content
         is drawn only the rectangles the last frames drew on (a patch, the +) are painted
         back from the same image. A train then costs what it costs without the map
-        (measured 4.17 ms a frame). Whole screens of text are rare and untimed: those
-        repaint the full image once (one slow frame) and are then shown unchanged.
+        (measured 4.17 ms a frame). Text screens are drawn in their own window
+        (design E, TEXT_WINDOW_FBO), never over this background.
         Needs ``useFBO=True`` (set in :meth:`open`): the frame buffer keeps its contents
         from one flip to the next, which a plain back buffer does not promise.
         """
@@ -225,27 +244,91 @@ class PsychoPyBackend(StimulusBackend):
             stim.draw()
 
     def close(self) -> None:
+        if self._text_win is not None:
+            self._close_text_window(flip=False)
         if self._win is not None:
             self._win.close()
             self._win = None
 
     @property
     def size_px(self) -> tuple[int, int]:
-        win = self._require_window()
+        win = self._require_window(end_text=False)
         return (int(win.size[0]), int(win.size[1]))
 
     def _to_units(self, centre_px: tuple[float, float]) -> tuple[float, float]:
         """Physical pixels from the top-left, y down -> PsychoPy pix: centred, y up,
-        in logical points."""
-        win = self._require_window()
+        in logical points. The text window has the same size, so this holds there too."""
+        win = self._require_window(end_text=False)
         cx, cy = centre_px
         return ((cx - win.size[0] / 2.0) / self._scale,
                 (win.size[1] / 2.0 - cy) / self._scale)
 
-    def _require_window(self):
+    def _require_window(self, end_text: bool = True):
+        """The stimulus window. Using it for anything ends a text screen first: the text
+        window is closed (design E, see TEXT_WINDOW_FBO), unless ``end_text`` is False
+        (only reading its size)."""
         if self._win is None:
             raise RuntimeError("the stimulus window is not open")
+        if end_text and self._text_win is not None:
+            self._close_text_window()
         return self._win
+
+    # -- text window (design E) ------------------------------------------------
+
+    def _text_window(self):
+        """The window for text screens: opened on first use, over the stimulus window
+        (same screen, same size, no border), and kept while text screens follow each
+        other. It gets the keyboard; PsychoPy reads keys from every open window."""
+        from psychopy import visual
+
+        self._require_window(end_text=False)
+        if self._text_win is None:
+            self._text_win = visual.Window(
+                size=self._open_size, screen=self._screen, fullscr=False, allowGUI=False,
+                color=self._background, colorSpace="rgb", units="pix",
+                waitBlanking=True, useFBO=TEXT_WINDOW_FBO, checkTiming=False)
+            self._text_win.mouseVisible = False
+            self._status_cache = None
+            self.text_windows_opened += 1
+            try:
+                self._text_win.winHandle.activate()
+            except Exception:                           # noqa: BLE001 -- focus is best effort
+                pass
+        return self._text_win
+
+    def _close_text_window(self, flip: bool = True) -> None:
+        """Close the text window and give the stimulus window the keyboard back. Then one
+        flip of the stimulus window, as in the probe (its kept frame with the flat-field
+        background; otherwise plain grey)."""
+        text_win, self._text_win = self._text_win, None
+        self._status_cache = None
+        try:
+            text_win.close()
+        except Exception:                               # noqa: BLE001 -- closing anyway
+            pass
+        win = self._win
+        if win is None:
+            return
+        try:
+            win.winHandle.activate()
+        except Exception:                               # noqa: BLE001 -- focus is best effort
+            pass
+        if win.mouseVisible:
+            win.mouseVisible = False
+        if flip:
+            win.flip(clearBuffer=not self._flat_field_on())
+
+    def _text_fixation(self, win, centre_px, size_px) -> list:
+        """A + for the text window (the same lines as :meth:`draw_fixation`)."""
+        from psychopy import visual
+
+        pos = self._to_units(centre_px)
+        half = size_px / 2.0 / self._scale
+        colour = getattr(self, "fixation_colour", "white")
+        return [visual.Line(win, units="pix", lineColor=colour, lineWidth=2,
+                            start=(pos[0] - half, pos[1]), end=(pos[0] + half, pos[1])),
+                visual.Line(win, units="pix", lineColor=colour, lineWidth=2,
+                            start=(pos[0], pos[1] - half), end=(pos[0], pos[1] + half))]
 
     # -- refresh ---------------------------------------------------------------
 
@@ -486,7 +569,7 @@ class PsychoPyBackend(StimulusBackend):
         the centre, y up)."""
         from psychopy import event
 
-        win = self._require_window()
+        win = self._require_window(end_text=False)
         if getattr(self, "_mouse", None) is None:
             self._mouse = event.Mouse(win=win, visible=False)
         x, y = self._mouse.getPos()
@@ -494,26 +577,24 @@ class PsychoPyBackend(StimulusBackend):
 
     def show_status(self, text: str, marks: Sequence[Mark], ms: float,
                     keys: Sequence[str] = ("space",)) -> Optional[str]:
-        """Text at the top and marks (circles) for about ``ms`` ms; the key pressed or None."""
+        """Text at the top and marks (circles) for about ``ms`` ms; the key pressed or None.
+        Drawn in the text window (design E), circles included: whether circles slow the
+        stimulus window as text does was never measured, so they stay out of it."""
         from psychopy import event, visual
 
-        win = self._require_window()
+        win = self._text_window()
         w, h = win.size[0] / self._scale, win.size[1] / self._scale
         line_height = h * 0.024
         # Lab PC, 15 Nov: build the text and circles once and only update them
         # on later calls (the positioning screen calls this every 100 ms; building new
-        # stimuli each time made it slow to react), and bring the window to the front so
-        # SPACE / ESC reach it.
-        cache = getattr(self, "_status_cache", None)
+        # stimuli each time made it slow to react). The text window stays open between
+        # these calls, so this cache lives as long as it does.
+        cache = self._status_cache
         if cache is None or cache["win"] is not win:
             cache = self._status_cache = dict(win=win, circles=[], labels=[], text=visual.TextStim(
                 win, text="", units="pix", height=line_height, color="white",
                 wrapWidth=w * 0.85, alignText="center", pos=(0, h * 0.5 - line_height),
                 anchorVert="top"))
-            try:
-                win.winHandle.activate()
-            except Exception:                           # noqa: BLE001 -- focus is best effort
-                pass
         if cache["text"].text != text:
             cache["text"].text = text
         draw = [cache["text"]]
@@ -536,58 +617,40 @@ class PsychoPyBackend(StimulusBackend):
                 draw.append(label)
         refresh = self._measured_refresh if self._measured_refresh == self._measured_refresh \
             else 60.0
-        flat = self._flat_field_on()
-        for n in range(max(1, int(round(ms / 1000.0 * refresh)))):
-            if not flat:
-                for d in draw:
-                    d.draw()
-                win.flip()
-            else:
-                # Flat-field: the full background once (text and circles anywhere), then
-                # the same frame is shown unchanged.
-                if n == 0:
-                    self._dirty = "all"
-                    self._restore()
-                    for d in draw:
-                        d.draw()
-                    self._dirty = "all"
-                win.flip(clearBuffer=False)
+        for _ in range(max(1, int(round(ms / 1000.0 * refresh)))):
+            for d in draw:
+                d.draw()
+            win.flip()
             pressed = event.getKeys(keyList=list(keys))
             if pressed:
                 return pressed[0]
         return None
 
     def show_message(self, text: str, ms: float, fixation: Optional[Fixation] = None) -> None:
-        """A message above the + for ``ms`` ms (counted in frames), no key needed."""
+        """A message above the + for ``ms`` ms (counted in frames), no key needed. Drawn in
+        the text window (design E)."""
         from psychopy import visual
 
-        win = self._require_window()
+        win = self._text_window()
         h = win.size[1] / self._scale
-        message = visual.TextStim(win, text=text, units="pix", height=h * 0.03,
-                                  color="white", pos=(0, h * 0.12), wrapWidth=h)
+        draw = [visual.TextStim(win, text=text, units="pix", height=h * 0.03,
+                                color="white", pos=(0, h * 0.12), wrapWidth=h)]
+        if fixation is not None:
+            draw += self._text_fixation(win, fixation[0], fixation[1])
         refresh = self._measured_refresh if self._measured_refresh == self._measured_refresh \
             else 60.0
-        flat = self._flat_field_on()
-        for n in range(max(1, int(round(ms / 1000.0 * refresh)))):
-            if not flat:
-                message.draw()
-                self._draw_fixation(fixation)
-                win.flip()
-                continue
-            if n == 0:                      # flat-field: draw once, then show unchanged
-                self._dirty = "all"
-                self._restore()
-                message.draw()
-                self._draw_fixation(fixation)
-                self._dirty = "all"
-            win.flip(clearBuffer=False)
+        for _ in range(max(1, int(round(ms / 1000.0 * refresh)))):
+            for d in draw:
+                d.draw()
+            win.flip()
 
     def show_screen(self, text: str, marks: Sequence[Mark] = (),
                     keys: Sequence[str] = ("space",)) -> str:
-        """Text, plus labelled circles placed in screen pixels (top-left origin)."""
+        """Text, plus labelled circles placed in screen pixels (top-left origin). Drawn in
+        the text window (design E)."""
         from psychopy import event, visual
 
-        win = self._require_window()
+        win = self._text_window()
         w, h = win.size[0] / self._scale, win.size[1] / self._scale   # points
         line_height = h * 0.024
         has_marks = bool(marks)
@@ -608,15 +671,11 @@ class PsychoPyBackend(StimulusBackend):
                                              pos=(pos[0], pos[1] - radius
                                                   - line_height * 1.6),
                                              wrapWidth=w * 0.3))
-        if self._flat_field_on():
-            self._dirty = "all"
-            self._restore()
+        if has_marks:
+            drawables += self._text_fixation(win, (win.size[0] / 2.0, win.size[1] / 2.0),
+                                             line_height * self._scale)
         for d in drawables:
             d.draw()
-        if has_marks:
-            self.draw_fixation((win.size[0] / 2.0, win.size[1] / 2.0),
-                               line_height * self._scale)
-        self._mark_dirty("all")
-        self._flip()
+        win.flip()
         pressed = event.waitKeys(keyList=list(keys))
         return pressed[0]
