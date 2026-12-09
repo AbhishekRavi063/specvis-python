@@ -429,7 +429,8 @@ def run_check(job: dict) -> int:
                         pos=(0, h_px / scale * 0.3)).draw()
         backend.draw_fixation((w_px / 2.0, h_px / 2.0), 30.0)
         win.flip()
-        event.waitKeys(keyList=["space", "escape"])
+        # Keep flipping until the key (a screen left on one flip froze the lab PC, 9 Dec).
+        backend.hold_until_key(["space", "escape"])
         print(json.dumps({"width_px": w_px, "height_px": h_px, "refresh_hz": backend.refresh_hz,
                           "half_degrees": [hx, hy], "fits": problem is None}), flush=True)
     finally:

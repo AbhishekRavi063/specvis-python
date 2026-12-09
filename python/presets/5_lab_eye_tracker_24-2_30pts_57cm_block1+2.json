@@ -1,6 +1,6 @@
 {
   "name": "Lab: 24-2 (30 points), eye tracker, 57 cm, Block 1 + Block 2",
-  "description": "A copy of preset 4 (Block 1 exactly as there) with Test = Block 1 + Block 2: one session, the eye-tracker setup once, then the stripes test on the map just measured. Block 2 settings are its defaults (press only if seen, static then 20 and 38 Hz, 2 s patches, 1.2 s to answer); change them in Step 4, Block 2 settings.",
+  "description": "A copy of preset 4 (Block 1 exactly as there) with Test = Block 1 + Block 2: one session, the eye-tracker setup once, then the stripes test on the map just measured. Block 2 settings are its defaults (press only if seen, static then 20 and 38 Hz, 2 s patches, 1.2 s to answer); change them in Step 4, Block 2 settings. 9 Dec: dithering ON (Aflah's decision for the study), and every study value of the stimulus is set here (2 deg, 4 c/deg, 45 deg, 200 ms), so loading this preset never keeps a value from another preset.",
   "settings": {
     "screen_width_mm": 542.3,
     "screen_height_mm": 305.0,
@@ -13,7 +13,11 @@
     "ft_retest_db": 4.0,
     "db_scale": 10.0,
     "background_cd_m2": 10.0,
-    "dithering": false,
+    "diameter_degrees": 2.0,
+    "spatial_frequency_cpd": 4.0,
+    "orientation_degrees": 45.0,
+    "stimulus_ms": 200.0,
+    "dithering": true,
     "fixation_ms": 0.0,
     "iti_ms": [
       300.0,

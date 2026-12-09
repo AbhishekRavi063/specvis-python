@@ -60,6 +60,7 @@ class PresentationReport:
     and until it is, none of it may be presented as verified timing.
     """
 
+    #: Frames actually shown. A static patch may stop early by the clock (9 Dec 2026).
     frames_presented: int
     reversals_presented: int
     measured_refresh_hz: float
@@ -332,7 +333,7 @@ class NullBackend(StimulusBackend):
         return (key, latency) if key in keys else (None, None)
 
 
-def frame_timing_summary(rows, refresh_hz: float) -> dict:
+def frame_timing_summary(rows, refresh_hz: float, asked_ms: Optional[float] = None) -> dict:
     """session.json's view of the frame timing over all patches of a run.
 
     **Software self-report, not photodiode-validated:** the times are when PsychoPy's
@@ -343,6 +344,10 @@ def frame_timing_summary(rows, refresh_hz: float) -> dict:
     ``rows`` are trials.csv rows; those with a ``median_frame_ms`` are patches. The
     refresh is the one measured when the window opened, before any text was drawn -- so a
     display that slowed down later shows here as ``slow``, instead of moving the yardstick.
+
+    ``asked_ms`` (static patches, Block 1): also report shown_ms against it, and
+    ``duration_ok`` when the median patch is within one refresh of it. ``slow`` still
+    means slow frames, which flicker trains (counted in frames) cannot absorb.
     """
     medians = [float(r["median_frame_ms"]) for r in rows
                if str(r.get("median_frame_ms", "")).strip() not in ("", "nan")]
@@ -362,7 +367,22 @@ def frame_timing_summary(rows, refresh_hz: float) -> dict:
                patches_slow=slow_patches,
                slow=None if expected is None else typical > expected * (1 + SLOW_FRACTION),
                source=SOURCE)
-    if out["slow"]:
+    shown = [float(r["shown_ms"]) for r in rows
+             if str(r.get("shown_ms", "")).strip() not in ("", "nan")
+             and str(r.get("median_frame_ms", "")).strip() not in ("", "nan")]
+    if asked_ms is not None and shown and expected:
+        # Static patches (Block 1) stop by the clock since 9 Dec, so slow frames no longer
+        # make them long: judge their duration by shown_ms against the asked duration.
+        median_shown = statistics.median(shown)
+        out.update(asked_ms=round(asked_ms, 1), shown_ms_median=round(median_shown, 1),
+                   shown_ms_min=round(min(shown), 1), shown_ms_max=round(max(shown), 1),
+                   duration_ok=abs(median_shown - asked_ms) <= expected)
+    if out["slow"] and out.get("duration_ok"):
+        out["note"] = (f"Frames were slow ({typical:.2f} ms, not {expected:.2f} ms), but the "
+                       f"patches were stopped by the clock: median {out['shown_ms_median']} ms "
+                       f"for {out['asked_ms']} ms asked, so the duration is right. Judge "
+                       "static patches by shown_ms, not by the frame times.")
+    elif out["slow"]:
         out["note"] = (f"SLOW: the typical patch frame was {typical:.2f} ms, not "
                        f"{expected:.2f} ms. Patches lasted longer and flickered slower than "
                        "asked (see shown_ms in trials.csv).")

@@ -74,7 +74,7 @@ from ..stimulus.backend import Mark, StimulusBackend, Texture, frame_timing_summ
 from ..threshold.base import Termination
 from ..threshold.full_threshold import FullThresholdLocation, FullThresholdSettings
 from ..threshold.zest import ZEST, ZestLocationThreshold, ZestSettings
-from .fixation import (FIX_BLIND_SPOT, FIX_NONE, FIXATION_MODES, GAZE_MODES,
+from .fixation import (FIX_BLIND_SPOT, FIX_NONE, FIX_TRACKER, FIXATION_MODES, GAZE_MODES,
                        FixationMonitor, LiveFixation, judge_patch, monitor_for)
 from .prior_table import PriorTable
 from .session import Aborted, SessionError
@@ -2753,9 +2753,13 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         # Setup only (Block 2) without a blind-spot search: Block 1's instructions would
         # make the person think Block 1 starts again (lab report 17 Nov), so none.
         def instructions(again: bool = False) -> None:
+            practising = bool(settings.practice_trials) and not settings.setup_only
             key = backend.show_screen(
                 ("Let's practise once more.\n\n" if again else "") +
-                f"Cover your {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye.\n\n"
+                f"Cover your {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye.\n\n" +
+                (f"PRACTICE ROUND first ({settings.practice_trials} patches, they do not "
+                 "count).\nAfter each one you will see whether you pressed correctly.\n\n"
+                 if practising and not again else "") +
                 "Keep looking at the central +  all the time.\n"
                 "Striped patches will flash in different places.\n\n"
                 f"Press {seen_key.upper()} as soon as you see one, even if it is faint.\n"
@@ -2770,6 +2774,11 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
 
         if show_instructions and not (settings.setup_only and not settings.blind_spot_search):
             instructions()
+        # Lab PC, 9 Dec: drift correction from here on (after calibration and validation,
+        # which need raw gaze); eye tracker only. See FixationMonitor.enable_drift_correction.
+        if (settings.fixation_monitoring == FIX_TRACKER
+                and hasattr(monitor, "enable_drift_correction")):
+            monitor.enable_drift_correction(True)
         if settings.practice_trials and not settings.setup_only:
             practice_block(instructions if show_instructions else None)
 
@@ -2876,6 +2885,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             # ours (for lining gaze up with patches, and later with the EEG).
             if getattr(monitor, "events", None):
                 gaze_check["tracker_events"] = list(monitor.events)
+            drift = getattr(monitor, "drift_summary", lambda: None)()
+            if drift:
+                gaze_check["drift_correction"] = drift
             clock = getattr(monitor, "clock", None)
             if clock is not None and clock.offset_s is not None:
                 gaze_check["tracker_clock"] = dict(
@@ -3153,7 +3165,8 @@ def _meta(outcome: PerimetryOutcome) -> dict:
         fixation_loss_rate=outcome.fixation_loss_rate, counts=outcome.counts,
         fixation_monitor=outcome.fixation_monitor, gaze_check=outcome.gaze_check,
         measured_refresh_hz=outcome.measured_refresh_hz,
-        frame_timing=frame_timing_summary(outcome.trial_rows, outcome.measured_refresh_hz),
+        frame_timing=frame_timing_summary(outcome.trial_rows, outcome.measured_refresh_hz,
+                                          asked_ms=s.stimulus_ms),
         db_formula=DB_FORMULA,
         screen=dict(resolution=[outcome.screen.resolution_x, outcome.screen.resolution_y],
                     width_mm=outcome.screen.width_mm, height_mm=outcome.screen.height_mm,

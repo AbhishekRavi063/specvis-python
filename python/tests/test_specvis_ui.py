@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 import run_test_process  # noqa: E402
 from specvis.app import specvis_map, store  # noqa: E402
 from specvis.app.specvis_ui import (CompareDialog, PatientResultsDialog,  # noqa: E402
-                                    ResultsDialog, SpecvisWindow)
+                                    ResultsDialog, SpecvisWindow, study_value_notes)
 from specvis.procedure.perimetry import run_perimetry, settings_from_dict, write_outputs  # noqa: E402
 from specvis.stimulus.backend import NullBackend  # noqa: E402
 
@@ -169,6 +169,20 @@ require(meta["settings"]["fixation_colour"] == "black", "settings travel into th
 win.f_eye.setCurrentIndex(1)
 win.start_test()
 require(len(shown) == 2 and shown[1].eye == "L", "the other eye runs")
+# 9 Dec: a Block 1 not at the study's stimulus (2 c/deg left over from preset 6) asks first.
+asked: list = []
+QMessageBox.question = staticmethod(
+    lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.No)
+win.f_sf.setValue(2.0)
+win.start_test()
+require(len(shown) == 2 and asked and "stripes 2 c/deg (study: 4)" in asked[0],
+        "2 c/deg: Start asks first, and No does not start the test")
+win.f_sf.setValue(4.0)
+asked.clear()
+QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+require(study_value_notes(win.settings) == [] or all("dithering" in n for n in
+                                                     study_value_notes(win.settings)),
+        f"4 c/deg, 2 deg, 200 ms: nothing else to ask ({study_value_notes(win.settings)})")
 
 print("5. results, patient results, compare, delete")
 d = ResultsDialog(win, shown[0], offer_next=True)

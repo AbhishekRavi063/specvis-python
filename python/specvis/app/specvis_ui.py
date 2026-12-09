@@ -306,6 +306,26 @@ def _page(title: str):
     return page, outer
 
 
+#: The study's Block 1 stimulus (proposal; dithering: Aflah, 9 Dec 2026). A preset that
+#: leaves one of these out keeps the value of whatever was loaded before -- on 9 Dec a
+#: run had 2 c/deg left over from preset 6 -- so Start asks when one differs.
+STUDY_VALUES = (("spatial_frequency_cpd", 4.0, "stripes {:g} c/deg (study: 4)"),
+                ("diameter_degrees", 2.0, "patch {:g} deg across (study: 2)"),
+                ("stimulus_ms", 200.0, "patch {:g} ms (study: 200)"),
+                ("dithering", True, "dithering {} (study: on)"))
+
+
+def study_value_notes(settings) -> List[str]:
+    """One line for each Block 1 setting that is not the study's value."""
+    out = []
+    for name, want, words in STUDY_VALUES:
+        have = getattr(settings, name)
+        if have != want:
+            out.append(words.format(("on" if have else "off") if isinstance(want, bool)
+                                    else have))
+    return out
+
+
 # ------------------------------------------------------------------------------
 # Patient dialogs (Specvis: ViewNewPatient, ViewEditPatient, ViewExistingPatient)
 # ------------------------------------------------------------------------------
@@ -2787,6 +2807,14 @@ class SpecvisWindow(QMainWindow):
         problems = self.problems()
         if problems:
             QMessageBox.warning(self, "Cannot start", "\n".join(problems))
+            return
+        notes = study_value_notes(self.settings) if self.test in ("block1", "both", "all") \
+            else []
+        if notes and QMessageBox.question(
+                self, "Not the study's stimulus",
+                "Block 1 is not set to the study's values:\n\n" + "\n".join(notes) +
+                "\n\nLoad preset 4 or 7 to use the study's values. Start anyway?") \
+                == QMessageBox.StandardButton.No:
             return
         self._save_last()
         job_path = self._write_job()

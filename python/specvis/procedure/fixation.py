@@ -176,9 +176,71 @@ class FixationMonitor:
         self._add(time.perf_counter(), g)
         return g
 
+    # -- drift correction (lab PC, 9 Dec 2026) -----------------------------------------
+    #: The measured gaze slid ~2.5 deg down-left within 3 min while the person kept
+    #: looking at the + (head settling in the chin rest; calibration 1.2 deg), so every
+    #: blink dip and small movement crossed the 3 deg limit and turned the + red. Like an
+    #: EyeLink drift correction, but continuous: the median gaze of the last
+    #: DRIFT_WINDOW_S seconds (only samples within DRIFT_ACCEPT_DEG of the current
+    #: estimate, so looks at a patch do not count) is taken as "on the +" and subtracted,
+    #: at most DRIFT_MAX_DEG. Off until :meth:`enable_drift_correction` (the procedure
+    #: switches it on after calibration and validation, which must see raw gaze). Every
+    #: update is kept in ``drift_log`` (time, dx, dy) and saved in session.json; raw gaze
+    #: = saved gaze + the drift at that time.
+    DRIFT_WINDOW_S = 10.0
+    DRIFT_ACCEPT_DEG = 4.0
+    DRIFT_MAX_DEG = 2.0
+    DRIFT_UPDATE_S = 0.5
+    DRIFT_MIN_SAMPLES = 200
+
+    def enable_drift_correction(self, on: bool = True) -> None:
+        with self._lock:
+            self.drift_on = on
+            self._drift = (0.0, 0.0)
+            self._drift_recent: collections.deque = collections.deque()
+            self._drift_next = 0.0
+            if not hasattr(self, "drift_log"):
+                self.drift_log: List[Tuple[float, float, float]] = []
+
+    def _correct(self, t: float, g: Gaze) -> Gaze:
+        """Called with the lock held."""
+        if g is None or not getattr(self, "drift_on", False):
+            return g
+        x, y = g
+        dx, dy = self._drift
+        recent = self._drift_recent
+        if math.hypot(x - dx, y - dy) <= self.DRIFT_ACCEPT_DEG:
+            recent.append((t, x, y))
+        while recent and t - recent[0][0] > self.DRIFT_WINDOW_S:
+            recent.popleft()
+        if t >= self._drift_next and len(recent) >= self.DRIFT_MIN_SAMPLES:
+            xs = sorted(p[1] for p in recent)
+            ys = sorted(p[2] for p in recent)
+            mx, my = xs[len(xs) // 2], ys[len(ys) // 2]
+            r = math.hypot(mx, my)
+            if r > self.DRIFT_MAX_DEG:
+                mx, my = mx * self.DRIFT_MAX_DEG / r, my * self.DRIFT_MAX_DEG / r
+            self._drift = (mx, my)
+            self._drift_next = t + self.DRIFT_UPDATE_S
+            self.drift_log.append((round(t, 3), round(mx, 3), round(my, 3)))
+            dx, dy = mx, my
+        return (x - dx, y - dy)
+
+    def drift_summary(self) -> Optional[dict]:
+        log = getattr(self, "drift_log", None)
+        if not log:
+            return None
+        sizes = [math.hypot(dx, dy) for _, dx, dy in log]
+        return dict(rule=(f"continuous drift correction: median gaze of the last "
+                          f"{self.DRIFT_WINDOW_S:g} s (samples within {self.DRIFT_ACCEPT_DEG:g} "
+                          f"deg) taken as the +, at most {self.DRIFT_MAX_DEG:g} deg; saved gaze "
+                          "and all fixation checks are corrected; raw = saved + drift"),
+                    max_deg=round(max(sizes), 3), final_deg=round(sizes[-1], 3),
+                    log_t_dx_dy=[list(e) for e in log])
+
     def _add(self, t: float, g: Gaze) -> None:
         with self._lock:
-            self.samples.append((t, g))
+            self.samples.append((t, self._correct(t, g)))
 
     def between(self, t0: float, t1: float) -> List[Gaze]:
         with self._lock:

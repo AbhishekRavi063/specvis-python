@@ -1,6 +1,6 @@
 {
   "name": "Lab: 24-2 (30 points), eye tracker, 57 cm, 2 c/deg (TRIAL ONLY)",
-  "description": "TRIAL ONLY — not the proposal's stimulus; for the supervisor's decision. Preset 4 exactly, except the patch's stripes: 2 c/deg instead of 4. Run it on the same healthy volunteer, eye and day as preset 4, then give both runs to: python\\specvis.bat compare-stimulus <run 1> <run 2>.",
+  "description": "TRIAL ONLY — not the proposal's stimulus; for the supervisor's decision. Preset 4 exactly, except the patch's stripes: 2 c/deg instead of 4. Run it on the same healthy volunteer, eye and day as preset 4, then give both runs to: python\\specvis.bat compare-stimulus <run 1> <run 2>. 9 Dec: dithering ON (Aflah's decision for the study), and every study value of the stimulus is set here (2 deg, 2 c/deg, 45 deg, 200 ms), so loading this preset never keeps a value from another preset.",
   "settings": {
     "screen_width_mm": 542.3,
     "screen_height_mm": 305.0,
@@ -13,7 +13,11 @@
     "ft_retest_db": 4.0,
     "db_scale": 10.0,
     "background_cd_m2": 10.0,
-    "dithering": false,
+    "diameter_degrees": 2.0,
+    "spatial_frequency_cpd": 2.0,
+    "orientation_degrees": 45.0,
+    "stimulus_ms": 200.0,
+    "dithering": true,
     "fixation_ms": 0.0,
     "iti_ms": [
       300.0,
@@ -37,7 +41,6 @@
     "tracker_monocular_calibration": true,
     "blind_spot_map": true,
     "blind_spot_probe": true,
-    "practice_trials": 8,
-    "spatial_frequency_cpd": 2.0
+    "practice_trials": 8
   }
 }

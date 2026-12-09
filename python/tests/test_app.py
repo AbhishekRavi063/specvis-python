@@ -116,7 +116,9 @@ require(len(lab) == 7 and lab[4].settings == lab[3].settings and lab[4].test == 
         and lab[3].settings["viewing_distance_mm"] == 570.0
         and lab[3].settings["fixation_monitoring"] == "eye tracker"
         and lab[3].settings["strategy"] == "full_threshold"
-        and lab[3].settings["dithering"] is False,
+        and lab[3].settings["dithering"] is True and all(
+            p.settings["spatial_frequency_cpd"] == 4.0 and p.settings["stimulus_ms"] == 200.0
+            and p.settings["diameter_degrees"] == 2.0 for p in (lab[3], lab[4], lab[6])),
         f"seven app presets: the 42-point 24-2 at 51 cm (two), the 5-deg grid at 60 cm, "
         f"the 30-point 24-2 at 57 cm, that one with Block 1 + Block 2, at 2 c/deg (trial), "
         f"and at 60 cm with Blocks 1 + 2 + 3 (flicker): "

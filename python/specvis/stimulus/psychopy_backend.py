@@ -9,6 +9,13 @@ which polarity to draw from the frame number alone and never consults a clock. A
 wall-clock timer cannot hold the 12.5-20 ms phases the 25-40 Hz condition needs: the
 jitter is comparable to the interval being measured.
 
+**A static patch (one polarity, Block 1) is stopped by the clock** (lab PC, 9 Dec
+2026): after any text in this useFBO window the lab PC's frames take ~5.5 ms instead of
+4.17, so 48 frames lasted ~265-280 ms. Such a train now ends at the flip nearest to
+``total_frames`` refreshes of the refresh measured at opening (~200 ms), so it may show
+fewer frames. ``frames_presented`` is the frames actually shown. Flicker trains still
+run all their frames, so slow frames still slow them down.
+
 **Counting convention.** A train of ``N`` frames at ``k`` frames per reversal contains
 ``N // k`` phase periods. The onset is the first phase, so the number of *inversions*
 inside the train is one fewer. ``reversals_presented`` counts **phase periods**, which
@@ -30,6 +37,9 @@ DROP_FACTOR = 1.5
 
 #: Frames used to measure the refresh rate before the first trial.
 REFRESH_PROBE_FRAMES = 240
+
+#: Always leaves a waiting screen (show_screen), even when not among its keys.
+ESCAPE_KEY = "escape"
 
 
 def count_dropped(intervals_ms: Sequence[float], refresh_hz: float) -> int:
@@ -397,7 +407,23 @@ class PsychoPyBackend(StimulusBackend):
         if response_keys:
             event.clearEvents()
 
+        # A static patch (Block 1) is stopped by the clock, not by the frame count: once
+        # text has been drawn, frames on the lab PC take ~5.5 ms instead of 4.17, and 48
+        # frames lasted ~280 ms. It ends at the flip nearest to the asked duration
+        # (total_frames refreshes). Flicker trains keep counting frames (reversals).
+        static = not (frames_per_reversal > 0 and count > 1)
+        refresh = self._measured_refresh
+        target_ms = (total_frames * 1000.0 / refresh
+                     if static and refresh == refresh and refresh > 0 else None)
+        shown = 0
         for frame in range(total_frames):
+            if target_ms is not None and len(stamps) >= 2:
+                ivs = [(b - a) * 1000.0 for a, b in zip(stamps, stamps[1:])]
+                typical = sorted(ivs)[len(ivs) // 2]
+                # The patch, if stopped now, is on until the next flip: elapsed + typical.
+                if (stamps[-1] - stamps[0]) * 1000.0 + typical >= target_ms - typical / 2:
+                    break
+            shown += 1
             if frames_per_reversal > 0 and count > 1:
                 index = (frame // frames_per_reversal) % count
             else:
@@ -427,10 +453,10 @@ class PsychoPyBackend(StimulusBackend):
         intervals = [(b - a) * 1000.0 for a, b in zip(stamps, stamps[1:])]
         dropped = count_dropped(intervals, self._measured_refresh)
 
-        phases = (total_frames // frames_per_reversal) if frames_per_reversal > 0 else 0
+        phases = (shown // frames_per_reversal) if frames_per_reversal > 0 else 0
 
         return PresentationReport(
-            frames_presented=total_frames,
+            frames_presented=shown,
             reversals_presented=phases,
             measured_refresh_hz=self._measured_refresh,
             dropped_frames=dropped,
@@ -608,15 +634,48 @@ class PsychoPyBackend(StimulusBackend):
                                              pos=(pos[0], pos[1] - radius
                                                   - line_height * 1.6),
                                              wrapWidth=w * 0.3))
+        def redraw() -> None:
+            for d in drawables:
+                d.draw()
+            if has_marks:
+                self.draw_fixation((win.size[0] / 2.0, win.size[1] / 2.0),
+                                   line_height * self._scale)
+
         if self._flat_field_on():
             self._dirty = "all"
             self._restore()
-        for d in drawables:
-            d.draw()
-        if has_marks:
-            self.draw_fixation((win.size[0] / 2.0, win.size[1] / 2.0),
-                               line_height * self._scale)
+        redraw()
         self._mark_dirty("all")
         self._flip()
-        pressed = event.waitKeys(keyList=list(keys))
-        return pressed[0]
+        # Then keep flipping the same picture (from 6558bb1): a screen left standing on
+        # one flip inside event.waitKeys() froze / flickered grey on the lab PC.
+        # ESC always leaves a screen (lab request, 9 Dec): where it is not one of the
+        # screen's own keys it counts as the first key (on every such screen that is
+        # SPACE = go on / close, or N = no, go back).
+        listen = list(keys) + ([] if ESCAPE_KEY in keys else [ESCAPE_KEY])
+        pressed = self.hold_until_key(listen, redraw)
+        return pressed if pressed in keys else keys[0]
+
+    def hold_until_key(self, keys: Sequence[str], redraw=None) -> str:
+        """Keep showing the picture already drawn until one of ``keys`` is pressed,
+        flipping every frame (ported from flicker-block2 6558bb1). Lab PC, 7 and 9 Dec
+        2026: a screen flipped ONCE and then left in ``event.waitKeys()`` flickered grey,
+        and on 9 Dec the PC froze on the "stopped early" screen (mouse moving, nothing
+        clickable). With the flat-field the kept frame buffer is flipped again; without
+        it the picture is redrawn each frame."""
+        from psychopy import event
+
+        win = self._require_window()
+        event.clearEvents()             # as event.waitKeys() did: ignore earlier presses
+        keep = self._flat_field_on() or redraw is None
+        while True:
+            pressed = event.getKeys(keyList=list(keys))
+            if pressed:
+                if keep and not self._flat_field_on():
+                    win.clearBuffer()
+                return pressed[0]
+            if keep:
+                win.flip(clearBuffer=False)
+            else:
+                redraw()
+                win.flip()
