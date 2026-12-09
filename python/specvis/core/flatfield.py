@@ -94,6 +94,13 @@ def gain(pct, strength: float):
     return 1.0 / factor
 
 
+def left_after(pct: float, strength: float) -> float:
+    """What is left of a place pct % dimmer than the centre once corrected at this
+    strength, in % vs the (uncorrected) centre: -27 % at strength 0.8 leaves about -7 %,
+    at 1.0 nothing (as long as the gain stays inside FACTOR_LIMITS)."""
+    return 100.0 * ((1.0 + pct / 100.0) * float(gain(pct, strength)) - 1.0)
+
+
 # -- the stored map -----------------------------------------------------------------------
 
 @dataclass
@@ -157,9 +164,20 @@ class FlatFieldStore:
         named = [m for m in self._items.values() if m.name == key]
         return max(named, key=lambda m: m.created) if named else None
 
+    def delete(self, mid: str) -> bool:
+        """Remove one map from the file (nothing else is touched). False if not there."""
+        if mid not in self._items:
+            return False
+        del self._items[mid]
+        self._save()
+        return True
+
     def put(self, m: FlatFieldMap) -> None:
         m.surface()                                   # an unusable map is refused here
         self._items[m.id] = m
+        self._save()
+
+    def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps([dataclasses.asdict(v) for v in self._items.values()],

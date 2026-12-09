@@ -4,6 +4,19 @@ A red ring with a cross shows where to put the meter. No calibration is made.
 
     python\\specvis.bat uniformity --label BenQ_XL2546K --note "Brightness 20, DyAc off" --auto-zero
     python/specvis.sh uniformity --simulate --windowed           # try it without a meter
+    python\\specvis.bat uniformity --manual --unit lux --label IITJ_monitor   # no ColorCAL
+
+Manual meter (--manual, 9 Dec 2026, for IIT Jodhpur's handheld lux meter): the same grey,
+places, 30 mm inset and ring. At each place: put the meter flat in the ring, press
+ENTER (the ring goes, the screen is plain grey), read the meter, type the number, ENTER.
+3 readings per place (--repeats); LIFT the meter and put it back between them. A place
+whose readings differ by more than 5 % can be measured again (R). Do 3 rounds (the app's
+Measure screen does: 9 places x 3 readings x 3 rounds), make the map from them, then
+check it (flatfield.py --check MAP --manual): PASS when every place is within +/-3 % of
+the centre. A lux meter is fine for the map (only ratios to the centre are used; the
+units cancel), but it cannot give cd/m2: with a lux meter the background is only
+relative and must be reported as such. Absolute cd/m2 needs a luminance meter.
+--readings FILE plays the typed numbers from a file (one per line), with no window.
 
 When: after any change to the monitor's settings, and before each site's sessions (IIT
 Kanpur and Jodhpur run it the same way, so their monitors can be compared). Time: about
@@ -38,7 +51,8 @@ PY = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(PY), str(PY / "tools")]
 
 from specvis.core import photometry  # noqa: E402
-from uniformity_targets import PsychoUI, measure_places  # noqa: E402
+from uniformity_targets import (SPREAD_LIMIT_PCT, PsychoUI, ScriptedUI,  # noqa: E402
+                                measure_places, read_numbers, type_places)
 
 OUT_DIR = PY / "output" / "uniformity"
 LIMIT_PCT = 10.0            # our suggestion: within +/-10 % of the centre is "even enough"
@@ -67,6 +81,11 @@ def parse_args(argv=None):
     ap.add_argument("--places", default=",".join(photometry.PLACES),
                     help="places to measure, in order (default all 9)")
     ap.add_argument("--repeats", type=int, default=3, help="readings per place")
+    ap.add_argument("--manual", action="store_true",
+                    help="no ColorCAL: read a handheld meter and type each reading")
+    ap.add_argument("--unit", default="lux", help="--manual: the meter's unit (default lux)")
+    ap.add_argument("--readings", default=None, metavar="FILE",
+                    help="--manual: typed readings from this file (one per line), no window")
     ap.add_argument("--settle", type=float, default=1.5, help="seconds before reading")
     ap.add_argument("--width-mm", type=float, default=default_w,
                     help=f"screen width in mm (default {default_w}, the app's setting)")
@@ -97,6 +116,10 @@ def parse_args(argv=None):
             ap.error(str(e))
     if "centre" not in args.places:
         ap.error("--places must include centre (everything is compared with it)")
+    if args.manual and (args.simulate or args.auto_zero):
+        ap.error("--manual uses no ColorCAL: leave out --simulate and --auto-zero")
+    if args.readings and not args.manual:
+        ap.error("--readings goes with --manual")
     return args
 
 
@@ -108,7 +131,10 @@ def grey_for(args) -> tuple:
             raise SystemExit("--grey must be 0 to 255")
         return level, f"grey {level}"
     from specvis.app import store
-    scales = [s for s in store.ScaleStore().all() if len(s.table) == 101]
+    manual = bool(getattr(args, "manual", False))
+    # A manual meter's scale is typed in (6 readings): it is relative (lux), but the
+    # grey for the background is found on it the same way.
+    scales = [s for s in store.ScaleStore().all() if manual or len(s.table) == 101]
     if args.scale:
         scales = [s for s in scales if args.scale in (s.id, s.name)]
     if not scales:
@@ -142,15 +168,20 @@ def report(readings, fx, fy, w_mm, h_mm, log=print):
     return rows, centre, worst
 
 
-def write_outputs(stem: pathlib.Path, rows, info: dict) -> None:
+def write_outputs(stem: pathlib.Path, rows, info: dict, unit: str = None) -> None:
+    """The CSV (and _summary.json). A manual meter's run (``unit`` given) names the
+    value column ``reading`` (``cd_m2`` only if the unit is cd/m2) and adds a ``unit``
+    column; flatfield.places_from_csvs needs only place, x_frac, y_frac, pct_vs_centre."""
     stem.parent.mkdir(parents=True, exist_ok=True)
+    value_col = "cd_m2" if unit in (None, "cd/m2") else "reading"
     with open(f"{stem}.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["place", "x_frac", "y_frac", "cd_m2", "min", "max", "sd", "pct_vs_centre"])
+        w.writerow(["place", "x_frac", "y_frac", value_col, "min", "max", "sd",
+                    "pct_vs_centre"] + (["unit"] if unit else []))
         for r in rows:
             w.writerow([r["place"], r["x_frac"], r["y_frac"], round(r["cd_m2"], 4),
                         round(r["min"], 4), round(r["max"], 4), round(r["sd"], 4),
-                        round(r["pct_vs_centre"], 2)])
+                        round(r["pct_vs_centre"], 2)] + ([unit] if unit else []))
     pathlib.Path(f"{stem}_summary.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
 
@@ -225,8 +256,16 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
         f"{w_px:.0f} x {h_px:.0f} px; places {100 * fx:.1f} % / {100 * fy:.1f} % from the "
         "centre", flush=True)
 
-    readings, stopped = measure_places(ui, meter, args.places, fx, fy, level,
-                                       repeats=args.repeats, settle_s=args.settle, log=log)
+    manual = bool(getattr(args, "manual", False))
+    unit = args.unit if manual else "cd/m2"
+    spreads = {}
+    if manual:
+        readings, stopped, spreads = type_places(ui, args.places, fx, fy, level,
+                                                 repeats=args.repeats, unit=unit, log=log)
+    else:
+        readings, stopped = measure_places(ui, meter, args.places, fx, fy, level,
+                                           repeats=args.repeats, settle_s=args.settle,
+                                           log=log)
 
     label = safe_label(args.label)
     stem = OUT_DIR / f"uniformity_{label}_grey{level}_{time.strftime('%Y%m%d_%H%M%S')}"
@@ -235,7 +274,9 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
     info = dict(label=args.label, note=args.note, grey=level, grey_chosen_by=how,
                 screen=dict(width_mm=round(w_mm, 1), height_mm=round(h_mm, 1),
                             width_px=int(w_px), height_px=int(h_px), **screen_info),
-                meter_serial=str(getattr(meter, "serial", "")),
+                meter_serial=("manual (typed)" if manual
+                              else str(getattr(meter, "serial", ""))),
+                manual=manual, unit=unit, relative_only=manual and unit != "cd/m2",
                 simulated=bool(args.simulate), repeats=args.repeats,
                 place_fractions=dict(x=round(fx, 4), y=round(fy, 4)),
                 inset_mm=args.inset_mm, places_planned=args.places,
@@ -253,6 +294,9 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
 
     rows, centre, worst = report(readings, fx, fy, w_mm, h_mm)
     notes = photometry.uniformity_warnings({r["place"]: r["cd_m2"] for r in rows}, readings)
+    if manual:
+        info.update(spread_pct=spreads, spread_limit_pct=SPREAD_LIMIT_PCT,
+                    spread_flagged=[p for p, v in spreads.items() if v > SPREAD_LIMIT_PCT])
     info.update(centre_cd_m2=round(centre, 4), largest_difference_pct=round(worst, 2),
                 within_10_pct=worst <= LIMIT_PCT, checks=notes,
                 places={r["place"]: dict(cd_m2=round(r["cd_m2"], 4),
@@ -262,7 +306,7 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
 
     log(f"\n=== {args.label or 'screen'}: {how}{'  (SIMULATED)' if args.simulate else ''}"
         f"{'  STOPPED EARLY' if stopped else ''} ===")
-    log(f"{'place':13s} {'cd/m2':>8s}  {'vs centre':>9s}")
+    log(f"{'place':13s} {unit:>8s}  {'vs centre':>9s}")
     for r in rows:
         log(f"{r['place']:13s} {r['cd_m2']:8.3f}  {r['pct_vs_centre']:+8.1f} %")
     log(f"\nLargest difference from the centre: {worst:.1f} %  ->  "
@@ -283,7 +327,7 @@ def run(args, meter, ui, screen_info: dict, log=print) -> int:
             log(line)
             info["grid_estimate"] = line
         info["figure"] = f"{stem.name}.png"
-    write_outputs(stem, rows, info)
+    write_outputs(stem, rows, info, unit=unit if manual else None)
     log(f"Saved {stem}.csv and {stem.name}_summary.json")
     return 1 if stopped else 0
 
@@ -293,11 +337,21 @@ def main(argv=None) -> int:
     from calibrate_photometer import (ColorCalMeter, SimulatedMeter, _keep_screen_awake,
                                       auto_zero, release_display)
     grey_for(args)                                   # a bad --cd stops before the meter
+    if args.readings:                                # typed readings from a file, no window
+        h_px = 1080.0 if args.height_mm is None else 1920.0 * args.height_mm / args.width_mm
+        ui = ScriptedUI(read_numbers(args.readings), size=(1920.0, h_px),
+                        px_per_mm=1920.0 / args.width_mm)
+        return run(args, None, ui, dict(screen_index=None, refresh_hz=None,
+                                        readings_file=str(args.readings)))
     print(f"This opens on screen {args.screen}. If the monitor you want to test is not the "
           "main display, use --screen or make it the main display in Windows.")
-    meter = SimulatedMeter() if args.simulate else ColorCalMeter(args.port)
+    if args.manual:
+        meter = None
+        print(f"Manual meter: read it at each ring and type the value ({args.unit}).")
+    else:
+        meter = SimulatedMeter() if args.simulate else ColorCalMeter(args.port)
     _keep_screen_awake(True)
-    if args.auto_zero or getattr(meter, "needs_zero", False):
+    if meter is not None and (args.auto_zero or getattr(meter, "needs_zero", False)):
         auto_zero(meter, args.warmup_min, simulated=args.simulate)
 
     from psychopy import visual

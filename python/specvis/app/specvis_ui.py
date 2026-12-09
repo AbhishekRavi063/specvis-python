@@ -1891,11 +1891,28 @@ class SpecvisWindow(QMainWindow):
             self.flat_field_id = mid
             self._refresh()
 
+        def any_scale_name() -> Optional[str]:            # manual meter: a typed one is fine
+            s = self.current_scale()
+            return s.name if s else None
+
+        def on_typed_scale(sid: str) -> None:
+            self.scales = store.ScaleStore(self.scales.path)
+            self.scale_id = sid
+            self._refresh()
+
+        def on_map_deleted(mid: str) -> None:
+            self.flat_maps = FlatFieldStore(self.flat_maps.path)
+            if self.flat_field_id == mid:
+                self.flat_field_id = None
+            self._refresh()
+
         d = ScreenMeasureDialog(self, self.f_screen.currentIndex(),
                                 self.settings.background_cd_m2 or 10.0,
                                 self.settings.screen_width_mm,
                                 getattr(self.settings, "screen_height_mm", None) or None,
-                                scale_name, on_scale, on_map, fmaps=self.flat_maps)
+                                scale_name, on_scale, on_map, fmaps=self.flat_maps,
+                                scales=self.scales, any_scale_name=any_scale_name,
+                                on_typed_scale=on_typed_scale, on_map_deleted=on_map_deleted)
         d.exec()
 
     def current_scale(self) -> Optional[store.LuminanceScale]:

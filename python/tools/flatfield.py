@@ -23,6 +23,19 @@ and reads plain grey, the corrected grey, and plain again; the measured lift is
 compared with the planned lift. That is the only reliable check (placement changes
 readings more than the correction does).
 
+With a manual meter (no ColorCAL, e.g. IIT Jodhpur's handheld lux meter), 9 Dec 2026:
+    python\\specvis.bat flatfield --check "IITJ map" --manual --unit lux --scale "IITJ (lux)"
+    python\\specvis.bat flatfield --show "IITJ map" --scale "IITJ (lux)"
+Make the map from 3 rounds of `uniformity --manual` (9 places x 3 readings each; the app's
+Measure screen runs them and averages). --check --manual: at each place the meter is put
+down ONCE and the operator types three readings: plain grey, corrected grey, plain again.
+It reports the measured lift (corrected / plain) against the planned one, and the
+corrected level against the centre's corrected level: PASS when every place is within
++/-3 % of the centre. --show shows the corrected background full screen (ESC closes),
+to walk the meter round freely. A lux meter gives ratios only: fine for the map and the
+check, but the background cannot be given in cd/m2 with it (report it as relative).
+--readings FILE plays the typed numbers from a file (one per line), with no window.
+
 Maps are kept in python/calibration/flatfield_maps.json (local, never on GitHub).
 """
 
@@ -52,6 +65,8 @@ def parse_args(argv=None):
                    help="several uniformity CSVs: the median per place")
     g.add_argument("--list", action="store_true", help="the maps on this PC")
     g.add_argument("--check", metavar="MAP", help="A/B check of a map with the ColorCAL")
+    g.add_argument("--show", metavar="MAP",
+                   help="show the corrected background full screen (ESC closes)")
     ap.add_argument("--name", default="", help="the map's name, shown in the app")
     ap.add_argument("--strength", type=float, default=flatfield.DEFAULT_STRENGTH,
                     help="how much of the measured unevenness to correct (default 0.8)")
@@ -74,6 +89,13 @@ def parse_args(argv=None):
     ap.add_argument("--simulate", action="store_true", help="--check without a meter")
     ap.add_argument("--auto-zero", action="store_true")
     ap.add_argument("--warmup-min", type=float, default=5.0)
+    ap.add_argument("--manual", action="store_true",
+                    help="--check with a handheld meter: type the readings")
+    ap.add_argument("--unit", default="lux", help="--manual: the meter's unit")
+    ap.add_argument("--readings", default=None, metavar="FILE",
+                    help="--manual: typed readings from this file (one per line), no window")
+    ap.add_argument("--result-json", default=None, help="--check --manual: also write the "
+                                                        "result here (the app reads it)")
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["flatfield"]:            # specvis.bat passes every word (%*)
         argv = argv[1:]
@@ -82,6 +104,10 @@ def parse_args(argv=None):
         ap.error("give the map a --name")
     if not 0 < args.strength <= 1:
         ap.error("--strength must be above 0 and at most 1")
+    if args.manual and (args.simulate or args.auto_zero):
+        ap.error("--manual uses no ColorCAL: leave out --simulate and --auto-zero")
+    if args.readings and not args.manual:
+        ap.error("--readings goes with --manual")
     return args
 
 
@@ -255,11 +281,212 @@ def check(args) -> int:
     return 1 if stopped else 0
 
 
+#: Manual check (9 Dec 2026): PASS when the corrected level at every place is within this
+#: many % of the centre's corrected level (the lab's rule).
+MANUAL_PASS_PCT = 3.0
+
+
+def _map_and_scale(args, manual: bool):
+    """The map, the scale's calibration and the background (level 0-255, 0-1)."""
+    from specvis.app.store import ScaleStore
+    from specvis.core.gabor import snap_background
+    key = args.check or args.show
+    fmap = flatfield.FlatFieldStore().find(key)
+    if fmap is None:
+        raise SystemExit(f"no flat-field map '{key}' (specvis flatfield --list)")
+    scales = [s for s in ScaleStore().all() if args.scale in (s.name, s.id)]
+    if not scales or (not manual and len(scales[0].table) != 101):
+        raise SystemExit("needs --scale: " + ("a luminance scale (a typed one is fine with "
+                                              "--manual)" if manual else
+                                              "a ColorCAL-measured luminance scale"))
+    cal = scales[0].calibration()
+    _, bg = snap_background(cal, args.cd)
+    return fmap, scales[0], cal, bg, int(round(bg * 255))
+
+
+def manual_check_places(ui, ff: flatfield.FlatField, places, fx: float, fy: float,
+                        show_plain, show_corrected, unit: str = "lux", log=print):
+    """At each place: the ring; ENTER; then three typed readings with the meter left in
+    place: plain grey, corrected grey, plain again. ``show_plain`` / ``show_corrected``
+    put that background on the screen. Returns (rows, stopped)."""
+    from uniformity_targets import Stopped
+    rows, i, n = [], 0, len(places)
+    try:
+        while i < n:
+            place = places[i]
+            x, y = photometry.place_pixels(place, ui.size[0], ui.size[1], fx, fy)
+            show_plain()
+            ui.show_target(f"Check {i + 1} of {n}: {place.upper()}\n\nPut the meter flat in "
+                           "the ring, touching lightly. Leave it there for 3 readings: "
+                           "plain, corrected, plain.\nENTER = go   (ESC stops)", x, y)
+            if ui.wait_key() == "escape":
+                raise Stopped()
+            sx = (x + ui.size[0] / 2) * ff.size[0] / ui.size[0]
+            sy = (ui.size[1] / 2 - y) * ff.size[1] / ui.size[1]
+            plan = planned_lift(ff, sx, sy)
+            vals = []
+            for what, show in (("plain", show_plain), ("corrected", show_corrected),
+                               ("plain again", show_plain)):
+                show()
+                v = ui.read_typed(x, y, f"{place} {what} ({unit})")
+                if v in ("escape", "repeat"):
+                    break
+                vals.append(float(v))
+            if len(vals) < 3:
+                continue                                 # this place again from its ring
+            a1, b, a2 = vals
+            lift = b / ((a1 + a2) / 2) - 1
+            rows.append(dict(place=place, plain_1=a1, corrected=b, plain_2=a2,
+                             measured_lift_pct=round(100 * lift, 2),
+                             planned_lift_pct=round(100 * plan, 2),
+                             difference_pct=round(100 * (lift - plan), 2),
+                             plain_drift_pct=round(100 * abs(a2 - a1) / ((a1 + a2) / 2), 2),
+                             unit=unit))
+            log(f"  {place:13s} plain {a1:g}  corrected {b:g}  plain {a2:g} {unit}   "
+                f"lift {100 * lift:+.1f} % (planned {100 * plan:+.1f} %)", flush=True)
+            i += 1
+    except Stopped:
+        return rows, True
+    return rows, False
+
+
+def judge_manual(rows) -> dict:
+    """Corrected level of each place against the centre's corrected level; PASS when all
+    are within MANUAL_PASS_PCT. Needs the centre among the rows."""
+    centre = next((r for r in rows if r["place"] == "centre"), None)
+    if centre is None:
+        return dict(passed=False, failing=[], note="the centre was not measured")
+    for r in rows:
+        r["corrected_vs_centre_pct"] = round(100 * (r["corrected"] / centre["corrected"] - 1), 2)
+    failing = [r["place"] for r in rows if abs(r["corrected_vs_centre_pct"]) > MANUAL_PASS_PCT]
+    worst = max(rows, key=lambda r: abs(r["corrected_vs_centre_pct"]))
+    return dict(passed=not failing, failing=failing, limit_pct=MANUAL_PASS_PCT,
+                worst_place=worst["place"], worst_pct=worst["corrected_vs_centre_pct"])
+
+
+def check_manual(args) -> int:
+    """--check MAP --manual: typed A/B check (see the module docstring)."""
+    from uniformity_targets import PsychoUI, ScriptedUI, read_numbers
+    fmap, scale, cal, bg, level = _map_and_scale(args, manual=True)
+    places = [p.strip() for p in args.places.split(",") if p.strip()]
+    if "centre" not in places:
+        places = ["centre"] + places                 # everything is compared with it
+    fx, fy = photometry.place_fractions()
+    win = None
+    if args.readings:
+        ui = ScriptedUI(read_numbers(args.readings), size=(1920.0, 1080.0),
+                        px_per_mm=1920.0 / args.width_mm)
+        ff = flatfield.FlatField(fmap, cal, bg, 1920, 1080)
+        show_plain = show_corrected = lambda: None
+    else:
+        print(f"This opens on screen {args.screen}. If the monitor to check is not the main "
+              "display, use --screen or make it the main display in Windows.")
+        from psychopy import visual
+        import numpy as np
+        win = visual.Window(size=(1200, 800), screen=args.screen, fullscr=not args.windowed,
+                            allowGUI=args.windowed, color=bg * 2 - 1, colorSpace="rgb",
+                            units="pix")
+        win.mouseVisible = False
+        ui = PsychoUI(win, args.width_mm, 60.0)
+        ff = flatfield.FlatField(fmap, cal, bg, int(win.size[0]), int(win.size[1]))
+        corrected = visual.ImageStim(win, image=np.flipud(ff.background_levels() / 255 * 2 - 1),
+                                     units="pix", size=ui.size, interpolate=False)
+        h_mm = args.width_mm * ui.size[1] / ui.size[0]
+        ui.set_ring_mm(2 * photometry.ring_radius_mm(60.0, args.width_mm, h_mm,
+                                                     photometry.PLACES, fx, fy))
+        ui.set_grey(level)
+        win.backgroundFit = None
+
+        def show_plain():
+            win.backgroundImage = None
+            win.color = bg * 2 - 1
+            for _ in range(2):
+                win.flip()
+
+        def show_corrected():
+            win.backgroundImage = corrected
+            for _ in range(2):
+                corrected.draw()
+                win.flip()
+    print(f"\nManual check of '{fmap.name}' at grey {level} ({args.cd:g} on scale "
+          f"'{scale.name}'), strength {ff.strength:g}:", flush=True)
+    try:
+        rows, stopped = manual_check_places(ui, ff, places, fx, fy, show_plain,
+                                            show_corrected, unit=args.unit)
+    finally:
+        if win is not None:
+            try:
+                win.close()
+            except Exception:                            # noqa: BLE001
+                pass
+    verdict = judge_manual(rows) if rows else dict(passed=False, failing=[],
+                                                    note="nothing measured")
+    for r in rows:
+        if "corrected_vs_centre_pct" in r:
+            print(f"  {r['place']:13s} corrected {r['corrected_vs_centre_pct']:+6.1f} % vs "
+                  f"centre   lift {r['measured_lift_pct']:+6.1f} % (planned "
+                  f"{r['planned_lift_pct']:+6.1f} %)")
+    if stopped:
+        print(f"NOT COMPLETE: stopped after {len(rows)} of {len(places)} places (no PASS).")
+    elif rows and "worst_place" in verdict:
+        print(("PASS" if verdict["passed"] else "FAIL") +
+              f": every place within +/-{MANUAL_PASS_PCT:g} % of the centre"
+              + ("" if verdict["passed"] else
+                 f" -- not at {', '.join(verdict['failing'])}"))
+    result = dict(map=fmap.name, map_id=fmap.id, strength=fmap.strength, unit=args.unit,
+                  stopped=stopped, rows=rows, **verdict)
+    result["passed"] = bool(verdict.get("passed")) and not stopped and \
+        len(rows) == len(places)
+    if rows:
+        out = PY / "output" / "uniformity"
+        out.mkdir(parents=True, exist_ok=True)
+        stem = out / (f"flatfield_check_manual_{fmap.id}_{time.strftime('%Y%m%d_%H%M%S')}"
+                      + ("_PARTIAL" if stopped else ""))
+        with open(f"{stem}.csv", "w", newline="", encoding="utf-8") as f:
+            wr = csv.DictWriter(f, fieldnames=list(rows[0]))
+            wr.writeheader()
+            wr.writerows(rows)
+        result["csv"] = f"{stem}.csv"
+        print(f"Saved {stem}.csv")
+    if args.result_json:
+        pathlib.Path(args.result_json).write_text(json.dumps(result, indent=2) + "\n",
+                                                  encoding="utf-8")
+    return 0 if result["passed"] else 1
+
+
+def show(args) -> int:
+    """--show MAP: the corrected background full screen, nothing else; ESC closes."""
+    from psychopy import event, visual
+    import numpy as np
+    fmap, _scale, cal, bg, _level = _map_and_scale(args, manual=True)
+    win = visual.Window(size=(1200, 800), screen=args.screen, fullscr=not args.windowed,
+                        allowGUI=args.windowed, color=bg * 2 - 1, colorSpace="rgb",
+                        units="pix")
+    win.mouseVisible = False
+    try:
+        scale = float(getattr(win, "contentScaleFactor", 1.0) or 1.0)
+        size = (win.size[0] / scale, win.size[1] / scale)
+        ff = flatfield.FlatField(fmap, cal, bg, int(win.size[0]), int(win.size[1]))
+        img = visual.ImageStim(win, image=np.flipud(ff.background_levels() / 255 * 2 - 1),
+                               units="pix", size=size, interpolate=False)
+        event.clearEvents()
+        while "escape" not in event.getKeys(["escape"]):
+            img.draw()
+            win.flip()
+    finally:
+        win.close()
+    return 0
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.list:
         list_maps()
         return 0
+    if args.show:
+        return show(args)
+    if args.check and args.manual:
+        return check_manual(args)
     if args.check:
         return check(args)
     import_map(args)
