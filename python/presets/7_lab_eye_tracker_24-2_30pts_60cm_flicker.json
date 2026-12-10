@@ -46,7 +46,7 @@
       0.0
     ],
     "blind_spot_map_every_session": true,
-    "blind_spot_centre_trials": 3
+    "blind_spot_centre_threshold": true
   },
   "test": "all",
   "block2": {

@@ -150,9 +150,8 @@ STAIRCASE_TRIAL = "staircase"             # a Full Threshold (4-2) trial
 BLANK, HIGH, BLIND_SPOT, PRACTICE = "blank_catch", "high_catch", "blind_spot", "practice"
 BLIND_SPOT_SEARCH, SEARCH_CHECK = "blind_spot_search", "blind_spot_search_check"
 BLIND_SPOT_MAP, BLIND_SPOT_VERIFY = "blind_spot_map", "blind_spot_verify"
-#: Block 1's blind-spot test at the centre of the mapped blind spot (blind_spot_centre_trials).
+#: Block 1's staircase at the centre of the mapped blind spot (blind_spot_centre_threshold).
 BLIND_SPOT_CENTRE = "blind_spot_centre"
-BLIND_SPOT_CENTRE_GAP = 40
 VISIBILITY = "visibility_check"
 #: The visibility check (1 Dec): strong test patches near the centre, before the map.
 VISIBILITY_PLACES = ((2.12, 2.12), (-2.12, 2.12), (-2.12, -2.12), (2.12, -2.12),
@@ -326,11 +325,14 @@ class PerimetrySettings:
     #: (a saved map of this person is never reused), so all sessions are done the same way.
     blind_spot_map_every_session: bool = False
     #: Lab, 10 Dec 2026 (Aflah): Block 1 also tests the blind spot -- at the CENTRE of this
-    #: session's blind spot only (not at the grid spots inside it, which stay left out):
-    #: this many patches at the strongest contrast, spread through the test (one about
-    #: every BLIND_SPOT_CENTRE_GAP trials, the rest at the end). Shown on both maps (seen
-    #: k of n). A patch with a fixation break is shown again later. 0 = off.
-    blind_spot_centre_trials: int = 0
+    #: session's mapped blind spot only (the grid spots inside it stay left out), with a
+    #: Full Threshold staircase like every other point (same steps, same growth-pattern
+    #: start from its finished neighbours, interleaved with them). It is never used as a
+    #: neighbour by other points, is not in summary.csv / the grid (so Block 2 and the
+    #: contour are unchanged), and its result is in session.json
+    #: blind_spot.map.centre_test and in the maps' blind-spot label. Needs a mapped blind
+    #: spot (blind_spot_map); Full Threshold only.
+    blind_spot_centre_threshold: bool = False
     #: The contrast of the search, map, centre-check and probe patches (1 Dec): the
     #: strongest the screen gives (clipped to it). They are the TEST patch (1 Dec, late:
     #: one stimulus only, the study's own -- the separate 1.5 c/deg map patch is gone);
@@ -2811,34 +2813,47 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 search.update(status="off: used the average position")
 
         last = None
-        # Lab, 10 Dec (Aflah): the blind spot tested at its centre in Block 1 too.
-        centre_n = max(0, int(settings.blind_spot_centre_trials)) if not settings.setup_only else 0
-        bs_centre = dict(xy=None, contrast=None, shown=0, seen=0, fixation_breaks=0, planned=centre_n)
-        since_centre = [0]
-
-        def centre_trial() -> None:
-            bx, by = blind_spot_xy
-            c = settings.zest.max_contrast
-            bs_centre.update(xy=[round(bx, 3), round(by, 3)], contrast=round(c, 4))
-            seen, rt = present(texture(bx, by, c))
-            since_centre[0] = 0
-            if seen is None:
-                bs_centre["fixation_breaks"] += 1
-                since_centre[0] = BLIND_SPOT_CENTRE_GAP - 5     # again a little later
+        # Lab, 10 Dec (Aflah): the blind spot's centre tested in Block 1 too, by a Full
+        # Threshold staircase like the others. Not in `points` (summary.csv, the grid,
+        # Block 2 and neighbours never see it).
+        bs_point: Optional[PerimetryPoint] = None
+        mapped_oval = (blind_spot_map.get("status") in ("mapped", "reused")
+                       and blind_spot_map.get("centre_xy"))
+        if settings.blind_spot_centre_threshold and not settings.setup_only:
+            if settings.strategy != FULL_THRESHOLD:
+                blind_spot_map["centre_test"] = dict(status="off: Full Threshold only")
+            elif not mapped_oval:
+                blind_spot_map["centre_test"] = dict(status="not tested: no mapped blind spot")
             else:
-                bs_centre["shown"] += 1
-                bs_centre["seen"] += int(seen)
-            log(BLIND_SPOT_CENTRE, None, bx, by, c, bool(seen), rt,
-                FIXATION_BREAK if seen is None else ("SEEN_IN_BLIND_SPOT" if seen else ""))
-            blind_spot_map["centre_test"] = dict(bs_centre)
+                bx, by = blind_spot_xy
+                bs_point = PerimetryPoint(-1, float(bx), float(by),
+                                          FullThresholdLocation(ft_settings, ft_start,
+                                                                renderable_floor=floor))
+
+        def bs_pending() -> bool:
+            return bs_point is not None and not bs_point.zest.finished()
+
+        def bs_record() -> None:
+            if bs_point is None:
+                return
+            z = bs_point.zest
+            rec = dict(xy=[round(bs_point.x_deg, 3), round(bs_point.y_deg, 3)],
+                       method="Full Threshold, like the grid points", start=bs_point.prior_source,
+                       trials=sum(1 for r in rows if r["kind"] == BLIND_SPOT_CENTRE),
+                       finished=z.finished())
+            if z.finished():
+                r = z.result()
+                rec.update(termination=r.termination.value,
+                           threshold_contrast=round(r.value, 5) if r.valid else None,
+                           threshold_db=round(to_db(r.value), 2) if r.valid else None,
+                           category=("not seen at maximum contrast"
+                                     if r.termination is Termination.CEILING_NOT_SEEN else
+                                     "seen" if r.valid else r.termination.value))
+            blind_spot_map["centre_test"] = rec
 
         while not settings.setup_only:
             pending = [p for p in points if not p.zest.finished()]
-            if pending and bs_centre["shown"] < centre_n and since_centre[0] >= BLIND_SPOT_CENTRE_GAP:
-                centre_trial()
-                continue
-            since_centre[0] += 1
-            if not pending:
+            if not pending and not bs_pending():
                 break
             pending_seeds = [p for p in seeds if not p.zest.finished()]
             if pending_seeds:
@@ -2876,12 +2891,17 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 log(BLIND_SPOT, None, bx, by, settings.blind_spot_contrast, bool(seen), rt,
                     FIXATION_BREAK if seen is None else ("FIXATION_LOSS" if seen else ""))
             else:
-                choices = [p for p in pending if p is not last] or pending
+                pool = list(pending)
+                if bs_pending() and (bs_point.started or neighbours(bs_point)
+                                     or not pending):
+                    pool.append(bs_point)
+                choices = [p for p in pool if p is not last] or pool
                 p = rng.choice(choices)
                 last = p
                 if not p.started:
                     start_point(p)
-                kind = (PROBE_TRIAL if p.zest.probing else
+                kind = (BLIND_SPOT_CENTRE if p is bs_point else
+                        PROBE_TRIAL if p.zest.probing else
                         STAIRCASE_TRIAL if settings.strategy == FULL_THRESHOLD else ZEST_TRIAL)
                 contrast = p.zest.next_level()
                 seen, rt = present(texture(p.x_deg, p.y_deg, contrast), (p.x_deg, p.y_deg))
@@ -2901,6 +2921,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                         counts["retests"] += 1
                         note = "RETEST (far from expected)"
                     log(kind, p, p.x_deg, p.y_deg, contrast, seen, rt, note)
+                if p is bs_point:
+                    bs_record()
 
             counts["trials"] += 1
             if (settings.break_every_trials and counts["trials"] % settings.break_every_trials == 0
@@ -2915,11 +2937,6 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 if key == abort_key:
                     raise Aborted
                 need_settle(settings.resume_delay_ms)
-        # The blind-spot centre patches not yet shown (short test), at the end.
-        tries = 0
-        while bs_centre["shown"] < centre_n and tries < centre_n + 5:
-            tries += 1
-            centre_trial()
     except Aborted:
         aborted = True
     finally:

@@ -228,9 +228,13 @@ def draw_blind_spot_oval(ax, meta: Optional[dict], to_xy=lambda x, y: (x, y),
     if m.get("status") == "reused":
         text += "\n(saved map, re-checked)"
     ct = m.get("centre_test") or {}
-    if ct.get("shown"):
-        # Lab, 10 Dec (Aflah): Block 1's patches at the blind spot's centre.
-        text += f"\ncentre tested: seen {ct['seen']} of {ct['shown']} at max contrast"
+    if ct.get("finished"):
+        # Lab, 10 Dec (Aflah): Block 1's Full Threshold staircase at the blind spot's centre.
+        res = (f"{ct['threshold_db']:.1f} dB" if ct.get("threshold_db") is not None
+               else ct.get("category") or ct.get("termination", "?"))
+        text += f"\ncentre: {res} ({ct.get('trials', '?')} patches)"
+    elif ct.get("trials"):
+        text += f"\ncentre: not finished ({ct['trials']} patches)"
     if label:
         top = to_xy(cx, cy + hh + DROP_MARGIN_DEG)
         ax.text(top[0], top[1], text, ha="center", va="bottom", fontsize=8, color=_RED,
