@@ -160,7 +160,7 @@ out = run(person, 5, on_trial=stop_after_map_patches)
 m = out.blind_spot_map
 found = [e for e in m.get("edges", []) if e.get("xy")]
 require(out.aborted and m.get("status") == "aborted" and found
-        and m.get("map_patches", 0) >= 14 and m.get("map_cpd") == 4.0,
+        and m.get("map_patches", 0) >= 14 and m.get("map_cpd") == 2.0,
         f"aborted: status {m.get('status')}, {len(found)} edge(s) kept, "
         f"{m.get('map_patches')} map patches, the map stimulus logged")
 with tempfile.TemporaryDirectory() as d:
@@ -262,7 +262,7 @@ out = run(Person(10), 10, saved=saved)
 require(out.blind_spot_map.get("status") != "reused"
         and out.blind_spot_map.get("saved_map_not_reused"),
         f"another stimulus: not reused ({out.blind_spot_map.get('status')})")
-same = dict(saved, map_cpd=4.0, contrast=out.blind_spot_map.get("contrast"))
+same = dict(saved, map_cpd=2.0, contrast=out.blind_spot_map.get("contrast"))
 out = run(Person(10), 10, saved=same)
 require(out.blind_spot_map.get("status") == "reused", "the same stimulus: reused")
 

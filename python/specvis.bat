@@ -43,6 +43,8 @@ if /I "%~1"=="flicker"     ( call :startbridge & "%PY%" "%HERE%run_flicker.py" %
 if /I "%~1"=="build-table" ( "%PY%" "%HERE%build_prior_table.py" %2 %3 %4 %5 & exit /b )
 if /I "%~1"=="redraw-maps" ( "%PY%" "%HERE%redraw_maps.py" %2 %3 %4 %5 & exit /b )
 if /I "%~1"=="compare-stimulus" ( "%PY%" "%HERE%tools\compare_stimulus.py" %2 %3 %4 %5 %6 %7 %8 %9 & exit /b )
+if /I "%~1"=="compare-flatfield" ( "%PY%" "%HERE%tools\compare_flatfield.py" %2 & exit /b )
+if /I "%~1"=="show-points" ( "%PY%" "%HERE%tools\show_points.py" %2 & exit /b )
 if /I "%~1"=="test"        ( "%PY%" "%HERE%run_tests.py" & exit /b )
 if /I "%~1"=="calibrate"   ( "%PY%" "%HERE%tools\calibrate_photometer.py" %2 %3 %4 %5 %6 %7 %8 %9 & exit /b )
 if /I "%~1"=="uniformity"  ( "%PY%" "%HERE%tools\screen_uniformity.py" %* & exit /b )

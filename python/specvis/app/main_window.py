@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                              QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
                              QWidget)
 
+from . import no_wheel
 from ..core.gabor import GaborParameters, render_brightness
 from ..core.luminance import LuminanceCalibration
 from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, FAILURE_REASONS, FULL,
@@ -359,6 +360,7 @@ class MainWindow(QMainWindow):
                  presets_dir: pathlib.Path = store.PRESETS_DIR,
                  prior_table_file: pathlib.Path = store.PRIOR_TABLE_FILE):
         super().__init__()
+        no_wheel.install()                 # the wheel never changes a dropdown (10 Dec)
         self.perimetry_dir = pathlib.Path(perimetry_dir)
         self.prior_table_file = pathlib.Path(prior_table_file)
         self.presets_dir = pathlib.Path(presets_dir)

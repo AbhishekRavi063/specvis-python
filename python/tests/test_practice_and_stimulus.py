@@ -121,7 +121,7 @@ def gabors_drawn():
 ALL_PARTS = dict(blind_spot_map=True, blind_spot_probe=True, blind_spot_probe_trials=2,
                  blind_spot_probe_control_trials=1)
 
-print("A1. one stimulus: every patch of a full session is the test patch")
+print("A1. every patch is 2 deg, 45 deg, sigma d/6; 4 c/deg, but 2 c/deg for the blind-spot patches")
 with gabors_drawn() as drawn:
     out, _ = run(**ALL_PARTS)
 kinds = {r["kind"] for r in out.trial_rows}
@@ -129,11 +129,11 @@ shapes = {(p.diameter_degrees, p.spatial_frequency_cpd, p.orientation_degrees,
            round(p.sigma_degrees, 6)) for p in drawn}
 require({"practice", "visibility_check", "blind_spot_search", "blind_spot_map"} <= kinds
         and out.probe_rows, f"practice, visibility, search, map and probe all ran: {sorted(kinds)}")
-require(shapes == {(2.0, 4.0, 45.0, round(2.0 / 6, 6))},
-        f"{len(drawn)} patches drawn, all 2 deg, 4 c/deg, 45 deg, sigma d/6: {shapes}")
+require(shapes == {(2.0, 4.0, 45.0, round(2.0 / 6, 6)), (2.0, 2.0, 45.0, round(2.0 / 6, 6))},
+        f"{len(drawn)} patches drawn, all 2 deg, 45 deg, sigma d/6, 4 or 2 c/deg: {shapes}")
 m = out.blind_spot_map
-require(m.get("map_cpd") == 4.0 and m.get("map_diameter_deg") == 2.0,
-        "the saved map logs the test patch as its stimulus")
+require(m.get("map_cpd") == 2.0 and m.get("map_diameter_deg") == 2.0,
+        "the saved map logs its 2 c/deg patch as its stimulus")
 
 print("A2. old files with the removed map-patch settings still load")
 old = dict(settings_to_dict(PerimetrySettings()), blind_spot_map_cpd=1.5,

@@ -75,7 +75,8 @@ from ..threshold.base import Termination
 from ..threshold.full_threshold import FullThresholdLocation, FullThresholdSettings
 from ..threshold.zest import ZEST, ZestLocationThreshold, ZestSettings
 from .fixation import (FIX_BLIND_SPOT, FIX_NONE, FIX_TRACKER, FIXATION_MODES, GAZE_MODES,
-                       FixationMonitor, LiveFixation, judge_patch, monitor_for)
+                       FixationMonitor, LiveFixation, gaze_offset_now, judge_patch,
+                       monitor_for)
 from .prior_table import PriorTable
 from .session import Aborted, SessionError
 
@@ -339,6 +340,14 @@ class PerimetrySettings:
     #: only the contrast differs. (Old settings files with blind_spot_map_cpd /
     #: blind_spot_map_diameter_deg still load: unknown keys are ignored.)
     blind_spot_map_contrast: float = 0.99
+    #: The stripes of the search, map, centre-check and side-check patches (10 Dec,
+    #: agreed with Aflah): 2 c/deg, coarser than the 4 c/deg test patch, because 4 c/deg
+    #: is near the resolution limit 15-20 deg out (the map missed the top edge in every
+    #: 4 c/deg run; one person saw no strong patch near the blind spot at all). Same
+    #: size (the test's diameter). Only the blind spot's shape uses it: the grid points
+    #: and the blind-spot centre staircase stay on the test patch. A new name, so old
+    #: settings files with blind_spot_map_cpd = 1.5 cannot bring that patch back.
+    blind_spot_patch_cpd: float = 2.0
     #: An edge needs the patch seen 2 of 3 times at the same spot (was: twice running,
     #: which a near-threshold patch rarely manages before 6 deg). False = twice running.
     blind_spot_edge_two_of_three: bool = True
@@ -464,6 +473,28 @@ class PerimetrySettings:
     #: Pro SDK ScreenBasedMonocularCalibration). Off by default until the lab compares the
     #: validation accuracy with it on and off.
     tracker_monocular_calibration: bool = False
+    #: The calibration / accuracy-check target (lab, 10 Dec): "tobii" = Tobii's default,
+    #: a white disc with a black centre dot that glides to each place, shrinks there and
+    #: then slowly "breathes" while the data are collected; "abc" = the bull's-eye with a
+    #: cross of Thaler et al. (2013), shown still (the target before 10 Dec).
+    tracker_target_style: str = "tobii"
+    #: After the instruction screen: a blank pause, then the target always starts at the
+    #: centre (lab, 10 Dec: a target appearing at once somewhere else was missed).
+    tracker_start_pause_ms: float = 2000.0
+    #: After the accuracy check (lab, 10 Dec): a dot leaves the + to the right, up, left
+    #: and down and the person follows it with the eye; where the app first calls the
+    #: eye "off the +" (the same rule as in the test) is marked around the +, with the
+    #: set window (fixation_tolerance_deg) as a circle, so the operator sees the window
+    #: the tracker really gives. Eye tracker with calibration only.
+    tracker_window_check: bool = True
+    window_check_speed_deg_s: float = 2.0       # how fast the dot moves out
+    window_check_max_deg: float = 6.0           # the furthest it goes
+    #: After each break (lab, 10 Dec): 1 s of gaze at the + when the person goes on.
+    #: Only if it is further than this from the + (the head moved, the calibration no
+    #: longer fits) does the operator get a screen, a suggestion only (11 Dec): SPACE goes
+    #: on, C calibrates again, R checks again. 1.5: offsets were 0.5-0.7 after good breaks.
+    #: 0 = no check. Eye tracker only.
+    break_gaze_check_deg: float = 1.5
     #: Eye openness (Tobii Pro Fusion; lab report B3). A gap in the gaze during which the
     #: lid fell below this share of the person's own median opening is a blink; a gap with
     #: the lid open throughout is lost tracking (not the person's fault, logged apart).
@@ -481,6 +512,11 @@ class PerimetrySettings:
     #: tracker's view left-right. Their height is shown and recorded, not judged.
     #: True: the eyes must be inside the circle, height too (the way before 26 Nov).
     head_check_vertical: bool = False
+    #: Lab, 11 Dec: the eye height the circle's middle stands for, in mm above the screen
+    #: centre. The study sits with the eyes ~9-10 cm above it (tape 46 cm vs 37 cm; the
+    #: tracker logged 82-122 mm), so the eyes no longer show at the top of the circle.
+    #: Still not judged; shown so each session can match the same height.
+    head_target_eye_up_mm: float = 95.0
     #: The tracker measures how far the eye is (Tobii gaze origin). At the start the test
     #: asks to move the chin rest when it is further than this from the set viewing
     #: distance (our suggestion); every trial records the distance measured.
@@ -1153,16 +1189,17 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             image = dither_8bit(image, noise)
         return Texture(image, to_px(x, y))
 
-    # The search, map, centre check, strong checks and probe: the TEST patch (one
-    # stimulus only), at the map's contrast. Logged with the saved map, so a map made
+    # The search, map, centre check, side checks and probe: the test patch's size but
+    # 2 c/deg stripes (blind_spot_patch_cpd, 10 Dec), at the map's contrast. Logged with the saved map, so a map made
     # with another patch is never reused.
     map_contrast = min(settings.blind_spot_map_contrast, float(db_range["strongest_contrast"]))
-    map_stimulus = dict(map_cpd=settings.spatial_frequency_cpd,
+    map_base = dataclasses.replace(base, spatial_frequency_cpd=settings.blind_spot_patch_cpd)
+    map_stimulus = dict(map_cpd=settings.blind_spot_patch_cpd,
                         map_diameter_deg=settings.diameter_degrees,
                         contrast=round(map_contrast, 4))
 
     def map_texture(x: float, y: float, contrast: Optional[float] = None) -> Texture:
-        return texture(x, y, map_contrast if contrast is None else contrast)
+        return texture(x, y, map_contrast if contrast is None else contrast, map_base)
 
     # -- fixation monitor ---------------------------------------------------------------
     def to_deg(px: float, py: float) -> Tuple[float, float]:
@@ -1348,12 +1385,84 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         return img
 
     TARGET = None
+    tobii_style = settings.tracker_target_style == "tobii"
+    # Tobii's target: big when it arrives, shrinks to the small size, then breathes.
+    T_BIG, T_SMALL, T_BREATHE = 0.9, 0.3, 0.12            # radius, deg (breathing +- amplitude)
+    T_STEP_MS, T_GLIDE_MS, T_SHRINK_MS, T_PERIOD_MS = 25.0, 450.0, 700.0, 1200.0
+    tobii_cache: Dict[int, np.ndarray] = {}
 
-    def show_target(centre: Tuple[float, float], ms: float) -> None:
+    def tobii_target(radius_deg: float) -> np.ndarray:
+        """A white disc with a black centre dot (0.1 deg), on the background."""
+        r_out = max(3.0, radius_deg * ppd_x)
+        key = int(round(r_out * 2))
+        if key not in tobii_cache:
+            r_out = key / 2.0
+            r = int(math.ceil(r_out)) + 2
+            yy, xx = np.mgrid[-r:r + 1, -r:r + 1].astype(float)
+            dist = np.hypot(xx, yy)
+            img = np.full(dist.shape, background, dtype=float)
+            edge = np.clip(r_out + 0.5 - dist, 0.0, 1.0)    # a smooth (anti-aliased) edge
+            img = background + (1.0 - background) * edge
+            dot = np.clip(max(1.5, 0.1 * ppd_x) + 0.5 - dist, 0.0, 1.0)
+            img = img * (1.0 - dot)
+            tobii_cache[key] = img
+        return tobii_cache[key]
+
+    def show_target(centre: Tuple[float, float], ms: float, radius_deg: float = T_SMALL) -> None:
         nonlocal TARGET
-        if TARGET is None:
-            TARGET = abc_target()
-        backend.present_train([Texture(TARGET, centre)], 0, frames(ms), fixation=None)
+        if tobii_style:
+            img = tobii_target(radius_deg)
+        else:
+            if TARGET is None:
+                TARGET = abc_target()
+            img = TARGET
+        backend.present_train([Texture(img, centre)], 0, frames(ms), fixation=None)
+
+    target_at: List[Optional[Tuple[float, float]]] = [None]
+
+    def bring_target(centre: Tuple[float, float]) -> None:
+        """Move the target to ``centre`` and let the eye settle there (0.7 s). Tobii
+        style: it glides there from where it was, big, then shrinks; the first one of a
+        round appears at the centre after a blank pause."""
+        if not tobii_style:
+            show_target(centre, 700.0)
+            target_at[0] = centre
+            return
+        start = target_at[0]
+        if start is not None and start != centre:
+            n = max(1, int(T_GLIDE_MS / T_STEP_MS))
+            for i in range(1, n + 1):
+                f = i / n
+                f = f * f * (3 - 2 * f)                       # ease in and out
+                show_target((start[0] + (centre[0] - start[0]) * f,
+                             start[1] + (centre[1] - start[1]) * f), T_STEP_MS, T_BIG)
+        n = max(1, int(T_SHRINK_MS / T_STEP_MS))
+        for i in range(n + 1):
+            f = i / n
+            f = f * f * (3 - 2 * f)
+            show_target(centre, T_STEP_MS, T_BIG + (T_SMALL - T_BIG) * f)
+        target_at[0] = centre
+
+    def breathe(centre: Tuple[float, float], t0: float) -> None:
+        """One step of the target while data are collected (Tobii: slowly pulsing)."""
+        if not tobii_style:
+            show_target(centre, 50.0)
+            return
+        phase = (time.perf_counter() - t0) * 1000.0 / T_PERIOD_MS * 2 * math.pi
+        show_target(centre, T_STEP_MS, T_SMALL + T_BREATHE * 0.5 * (1 - math.cos(phase)))
+
+    def start_round() -> None:
+        """A blank pause after the instruction screen; the next target starts fresh."""
+        target_at[0] = None
+        if settings.tracker_start_pause_ms > 0:
+            backend.present_train([Texture(np.full((3, 3), background), (0.0, 0.0))], 0,
+                                  frames(settings.tracker_start_pause_ms), fixation=None)
+
+    def centre_first(points) -> list:
+        """The centre first (lab, 10 Dec), the others in random order (as Titta)."""
+        pts = [p for p in points if p != (0.5, 0.5)]
+        rng.shuffle(pts)
+        return ([(0.5, 0.5)] if (0.5, 0.5) in points else []) + pts
 
     def hold_target_while(centre: Tuple[float, float], job) -> object:
         """Keep the target on screen while ``job`` runs (the tracker collects data)."""
@@ -1366,8 +1475,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 out["error"] = e
         th = threading.Thread(target=run, daemon=True)
         th.start()
+        t0 = time.perf_counter()
         while th.is_alive():
-            show_target(centre, 50.0)
+            breathe(centre, t0)
         if "error" in out:
             raise out["error"]
         return out.get("value")
@@ -1375,20 +1485,21 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
     def calibrate_tracker() -> dict:
         """Tobii's standard 5-point calibration (Tobii Pro SDK example): the centre and 4
         points 10% in from the corners, in random order (as Titta); at each, the target is
-        shown and, after 0.7 s ('wait a little for user to focus'), the data collected."""
+        shown and, after 0.7 s ('wait a little for user to focus'), the data collected.
+        Since 10 Dec: a blank pause first and the centre first (centre_first)."""
         w, h = width_px, height_px
-        pts = list(TRACKER_CAL_POINTS)
-        rng.shuffle(pts)
+        pts = centre_first(TRACKER_CAL_POINTS)
         if settings.tracker_monocular_calibration:
             monitor.cal_enter(settings.eye)        # the tested eye only (lab report B4)
         else:
             monitor.cal_enter()
         accepted = []
+        start_round()
         try:
             for fx, fy in pts:
                 centre = (fx * w, fy * h)
                 monitor.target_shown(*to_deg(*centre))
-                show_target(centre, 700.0)
+                bring_target(centre)
                 accepted.append(bool(hold_target_while(centre,
                                                        lambda: monitor.cal_point(fx, fy))))
             result = monitor.cal_compute()
@@ -1406,17 +1517,17 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         gaze. Accuracy = mean offset (deg); precision = RMS sample-to-sample (deg);
         data loss = share of samples without gaze."""
         w, h = width_px, height_px
-        pts = list(TRACKER_VAL_POINTS)
-        rng.shuffle(pts)
+        pts = centre_first(TRACKER_VAL_POINTS)
         results = {}
+        start_round()
         for fx, fy in pts:
             centre = (fx * w, fy * h)
             xd, yd = to_deg(*centre)
             monitor.target_shown(xd, yd)
-            show_target(centre, 700.0)
+            bring_target(centre)
             t0 = time.perf_counter()
-            for _ in range(10):
-                show_target(centre, 50.0)
+            while time.perf_counter() - t0 < 0.5:
+                breathe(centre, t0)
                 monitor.current()
             got = monitor.between(t0, time.perf_counter())
             valid = [g for g in got if g is not None]
@@ -1451,7 +1562,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         for p in val["points"]:
             ok = p["accuracy_deg"] is not None and p["accuracy_deg"] <= \
                 settings.tracker_max_mean_error_deg
-            label = "no data" if p["accuracy_deg"] is None else f"{p['accuracy_deg']:.2f} deg"
+            label = "no data" if p["accuracy_deg"] is None else f"{p['accuracy_deg']:.2f}°"
             marks.append(Mark(to_px(p["x_deg"], p["y_deg"]), max(10.0, 0.4 * ppd_x), label,
                               "lightgreen" if ok else "orange"))
         return marks
@@ -1484,14 +1595,14 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             flagged += int(bad)
             label = "   ".join(
                 f"{s[0].upper()} " + ("no data" if r[f"{s}_offset_deg"] is None
-                                      else f"{r[f'{s}_offset_deg']:.2f} deg")
+                                      else f"{r[f'{s}_offset_deg']:.2f}°")
                 for s in ("right", "left") if s in expected)
             marks.append(Mark(to_px(r["x_deg"], r["y_deg"]), max(10.0, 0.4 * ppd_x), label,
                               "orange" if bad else "white"))
             for s, colour in (("right", "lightgreen"), ("left", "red")):
                 if r[f"{s}_xy_deg"] is not None:
                     marks.append(Mark(to_px(*r[f"{s}_xy_deg"]), dot, "", colour))
-        avg = "   ".join(f"{s} eye {means[s]:.2f} deg" for s in ("right", "left")
+        avg = "   ".join(f"{s} eye {means[s]:.2f}°" for s in ("right", "left")
                          if s in means and s in expected) or "no data"
         used = total = 0
         for r in rows:
@@ -1503,19 +1614,106 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         valid_pct = round(100.0 * used / total) if total else None
         gaze_check["calibration"]["valid_samples_pct"] = valid_pct
         if valid_pct is not None:
-            avg += f"   valid samples {valid_pct} %"
+            avg += f"   ·   valid samples {valid_pct} %"
+        # Lab, 10 Dec: three short lines only, so the text stays above the top targets.
         return backend.show_screen(
-            "Calibration result (" + ("tested eye only" if one_eye else "both eyes") + "): "
-            "where the gaze landed at each target.   green = right eye, red = left eye\n"
-            f"average offset: {avg}"
-            + (f"   ({flagged} target(s) off by more than {limit:g} deg or without data: "
-               "calibrate again)" if flagged else "") + "\n"
-            "Measured on the calibration targets themselves; the accuracy check next gives "
-            "the real accuracy.\n\n"
-            f"{seen_key.upper()} = go on   R = calibrate again   {abort_key.upper()} = stop",
+            "Calibration result (" + ("tested eye only" if one_eye else "both eyes") + ")"
+            "   ·   green = right eye, red = left eye\n"
+            f"Average offset: {avg}"
+            + (f"   ·   {flagged} target(s) over {limit:g}°: calibrate again" if flagged else "")
+            + "\n"
+            f"{seen_key.upper()} = go on      R = calibrate again      {abort_key.upper()} = stop",
             marks=marks, keys=[seen_key, "r", abort_key])
 
     framed = (settings.correction or {}).get("worn") in FRAMED
+
+    def check_fixation_window() -> None:
+        """Lab, 10 Dec: show the operator the fixation window the tracker really gives.
+        A dot starts on the +, moves out slowly to the right, up, left and down; the
+        person follows it with the eye. Where the test's own rule (LiveFixation: gaze
+        beyond fixation_tolerance_deg for longer than the grace time) first says "off",
+        the dot's place and the gaze are recorded. The result screen draws the set
+        window as a circle and the 4 detected places; it should be close to the circle.
+        Saved in session.json under gaze_check.window_check."""
+        tol = settings.fixation_tolerance_deg
+        while True:
+            key = backend.show_screen(
+                "Fixation window check.\n\nKeep the other eye covered.\n"
+                "A dot will move slowly away from the  +  in 4 directions.\n"
+                "Follow the dot with your eye each time.\n\n"
+                f"Press {seen_key.upper()} to start   ({abort_key.upper()} stops).",
+                keys=[seen_key, abort_key])
+            if key == abort_key:
+                raise Aborted
+            start_round()
+            results = []
+            for name, (ux, uy) in (("right", (1, 0)), ("up", (0, 1)), ("left", (-1, 0)),
+                                   ("down", (0, -1))):
+                bring_target(to_px(0.0, 0.0))
+                live = LiveFixation(tol, settings.fixation_off_grace_ms,
+                                    settings.fixation_dropout_ms)
+                hit = None
+                step = 0
+                while True:
+                    # time counted in shown steps (25 ms each), so a fast fake screen in
+                    # the tests moves the dot the same way
+                    t = step * T_STEP_MS / 1000.0
+                    step += 1
+                    r = settings.window_check_speed_deg_s * t
+                    if r > settings.window_check_max_deg:
+                        break
+                    monitor.target_shown(ux * r, uy * r)
+                    show_target(to_px(ux * r, uy * r), T_STEP_MS)
+                    g = monitor.current()
+                    if live.update(t, g) == LiveFixation.OFF:
+                        hit = dict(dot_deg=round(r, 2),
+                                   gaze_xy_deg=[round(g[0], 2), round(g[1], 2)] if g else None,
+                                   gaze_deg=round(math.hypot(*g), 2) if g else None)
+                        break
+                target_at[0] = to_px(ux * min(r, settings.window_check_max_deg),
+                                     uy * min(r, settings.window_check_max_deg))
+                results.append(dict(direction=name, **(hit or dict(
+                    dot_deg=None, gaze_xy_deg=None, gaze_deg=None,
+                    note=f"not called off up to {settings.window_check_max_deg:g}°"))))
+            monitor.target_shown(0.0, 0.0)
+            bring_target(to_px(0.0, 0.0))
+            gaze_check["window_check"] = dict(tolerance_deg=tol, directions=results,
+                                              grace_ms=settings.fixation_off_grace_ms)
+            # Lab, 11 Dec: the GAZE where the eye was called off (on / just outside the
+            # circle by design: beyond the window for the grace time) in green; the
+            # moving dot's place then in grey. The gap between them is the tracker's
+            # offset for this person (what calibration leaves), not a fault.
+            ring_px = tol * ppd_x
+            marks = [Mark(to_px(0.0, 0.0), ring_px, "", "white")]
+            parts, shifts = [], []
+            for r_, (ux, uy) in zip(results, ((1, 0), (0, 1), (-1, 0), (0, -1))):
+                d, gxy = r_["dot_deg"], r_["gaze_xy_deg"]
+                if d is None or gxy is None:
+                    parts.append(f"{r_['direction'][0].upper()} -")
+                    continue
+                marks.append(Mark(to_px(ux * d, uy * d), max(4.0, 0.12 * ppd_x), "", "grey"))
+                ok = r_["gaze_deg"] <= tol + 1.0
+                marks.append(Mark(to_px(*gxy), max(6.0, 0.2 * ppd_x), f"{r_['gaze_deg']:.1f}°",
+                                  "lightgreen" if ok else "orange"))
+                parts.append(f"{r_['direction'][0].upper()} {r_['gaze_deg']:.1f}°")
+                shifts.append((ux * d - gxy[0], uy * d - gxy[1]))
+            if shifts:
+                sx = sum(a for a, _ in shifts) / len(shifts)
+                sy = sum(b for _, b in shifts) / len(shifts)
+                gaze_check["window_check"]["tracker_offset_deg"] = [round(sx, 2), round(sy, 2)]
+                off_txt = f"   ·   tracker offset {math.hypot(sx, sy):.1f}°"
+            else:
+                off_txt = ""
+            key = backend.show_screen(
+                f"Fixation window check ({tol:g}° circle)   ·   green = gaze when called off, "
+                "grey = the dot\n"
+                + "   ".join(parts) + off_txt + "\n"
+                f"{seen_key.upper()} = go on      R = check again      {abort_key.upper()} = stop",
+                marks=marks, keys=[seen_key, "r", abort_key])
+            if key == abort_key:
+                raise Aborted
+            if key != "r":
+                return
 
     def calibrate_and_validate() -> None:
         other = "LEFT" if settings.eye == "R" else "RIGHT"
@@ -1573,17 +1771,16 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 acc = (f"{val['mean_accuracy_deg']:.2f}" if val["mean_accuracy_deg"] ==
                        val["mean_accuracy_deg"] else "-")
                 key = backend.show_screen(
-                    f"Eye tracker accuracy: {verdict}\n"
-                    f"accuracy {acc} deg (centre {val['centre_accuracy_deg']} deg)   "
-                    f"precision {val['precision_rms_deg']} deg   "
-                    f"data loss {val['data_loss_pct']:.0f} % (valid samples "
-                    f"{100 - val['data_loss_pct']:.0f} %)"
-                    + ("   glasses worn" if framed else "") + "\n"
-                    f"limits: centre {settings.tracker_max_centre_error_deg:g}, average "
-                    f"{settings.tracker_max_mean_error_deg:g} deg, loss "
-                    f"{settings.tracker_max_data_loss_pct:g} %\n\n"
-                    f"{seen_key.upper()} = start the test   V = check again   "
-                    f"R = calibrate again   {abort_key.upper()} = stop",
+                    f"Eye tracker accuracy: {verdict}"
+                    + ("   ·   glasses worn" if framed else "") + "\n"
+                    f"Accuracy {acc}° (centre {val['centre_accuracy_deg']}°, limit "
+                    f"{settings.tracker_max_mean_error_deg:g}° / "
+                    f"{settings.tracker_max_centre_error_deg:g}°)   ·   "
+                    f"precision {val['precision_rms_deg']}°   ·   "
+                    f"data loss {val['data_loss_pct']:.0f} % (limit "
+                    f"{settings.tracker_max_data_loss_pct:g} %)\n"
+                    f"{seen_key.upper()} = start the test      V = check again      "
+                    f"R = calibrate again      {abort_key.upper()} = stop",
                     marks=validation_marks(val), keys=[seen_key, "v", "r", abort_key])
                 if key == abort_key:
                     raise Aborted
@@ -1659,11 +1856,14 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         except (KeyError, TypeError, ValueError):
             plane = None
 
+        up0 = 0.0 if settings.head_check_vertical else settings.head_target_eye_up_mm
+
         def eye_px(o):
             if plane is None:
-                return (cx + o[0] * scale, cy - (o[1] - eye_y0) * scale)
+                return (cx + o[0] * scale, cy - (o[1] - eye_y0 - up0) * scale)
             v = np.array(o[:3], dtype=float) - plane[0]
-            return (cx + float(v @ plane[1]) * scale, cy - float(v @ plane[2]) * scale)
+            return (cx + float(v @ plane[1]) * scale,
+                    cy - (float(v @ plane[2]) - up0) * scale)
 
         last_d = None
         last_good = False
@@ -1692,7 +1892,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             box_y_edge = box_known and not vertical and not all(
                 BOX_EDGE <= b[1] <= 1 - BOX_EDGE for b in boxes)
             if placed:
-                eyes_up_mm = -(sum(p[1][1] for p in placed) / len(placed) - cy) / scale
+                eyes_up_mm = up0 - (sum(p[1][1] for p in placed) / len(placed) - cy) / scale
             good = dist_ok and inside and in_box
             for side, pos, o in placed:
                 r = max(8.0, 0.22 * ring * set_mm / max(o[2], 1.0))
@@ -1719,6 +1919,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                              "restart the tracker bridge (python\\specvis.bat tracker-bridge)")
                 elif not in_box:
                     line += "\nEyes near the edge of the tracker's view: centre the head"
+                if placed and not vertical:
+                    line += (f"\nEye height {eyes_up_mm / 10:.1f} cm above the screen centre "
+                             f"(study {up0 / 10:.1f} cm = the circle's middle; not judged)")
                 if good:
                     line += "\nPosition good"
                 if good and box_y_edge:
@@ -1790,6 +1993,44 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 keys=[seen_key, abort_key])
             if key == abort_key:
                 raise Aborted
+
+    def check_after_break() -> None:
+        """Lab, 10 Dec: 1 s at the + after a break; a screen only when the gaze is off
+        by more than break_gaze_check_deg (the head moved). Kept in
+        gaze_check.break_checks."""
+        limit = settings.break_gaze_check_deg
+        if not (watching and settings.fixation_monitoring == FIX_TRACKER and limit > 0):
+            return
+        while True:
+            off, frac = gaze_offset_now(monitor, wait, 1000.0, POLL_MS)
+            rec = dict(trial=counts["trials"], offset_deg=None if off is None else round(off, 2),
+                       valid_fraction=round(frac, 2))
+            gaze_check.setdefault("break_checks", []).append(rec)
+            if off is not None and off <= limit and frac >= 0.5:
+                return
+            what = ("the eye was not tracked" if off is None or frac < 0.5 else
+                    f"the gaze is {off:.1f}° from the +  (limit {limit:g}°)")
+            # Lab, 11 Dec: only a suggestion; SPACE goes on (calibrating takes time).
+            key = backend.show_screen(
+                f"For the operator: after the break {what}.\n"
+                "The head may have moved. Suggested: put it back as before, or calibrate "
+                "again.\n\n"
+                f"{seen_key.upper()} = go on      C = calibrate again      R = check again      "
+                f"{abort_key.upper()} = stop",
+                keys=[seen_key, "c", "r", abort_key])
+            if key == abort_key:
+                raise Aborted
+            if key == seen_key:
+                rec["operator_choice"] = "went on"
+                return
+            if key == "c":
+                rec["operator_choice"] = "calibrated again"
+                if hasattr(monitor, "enable_drift_correction"):
+                    monitor.enable_drift_correction(False)
+                calibrate_and_validate()
+                if hasattr(monitor, "enable_drift_correction"):
+                    monitor.enable_drift_correction(True)
+                return
 
     blink_repeats: Dict[Tuple[float, float], int] = {}
     MAX_BLINK_REPEATS = 3          # then a not-seen answer stands (a blind point never ends)
@@ -2400,7 +2641,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         # that record, or made with the 1.5 c/deg map patch (a020a0f), is mapped again.
         same_stimulus = all(
             abs(float(saved.get(k, -1)) - float(v)) < 1e-6
-            for k, v in (("map_cpd", settings.spatial_frequency_cpd),
+            for k, v in (("map_cpd", settings.blind_spot_patch_cpd),
                          ("map_diameter_deg", settings.diameter_degrees),
                          ("patch_diameter_deg", settings.diameter_degrees)))
         if not same_stimulus and saved.get("status") in ("mapped", "reused"):
@@ -2681,6 +2922,25 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 break
             practice_note["operator_choice"] = "practised again"
             rounds.append(practice_once(len(rounds) + 1))
+        # Lab, 11 Dec: also after a passed practice the operator may repeat it (some
+        # people only understand the task the second time).
+        while show_again is not None:
+            last = rounds[-1]
+            key = backend.show_screen(
+                "Practice finished.\n\nThe real test starts now. There will be no more "
+                f"messages.\n\nPress {seen_key.upper()} to start.\n\n\n"
+                f"(Operator: R = practise once more.  Last round: {last['seen']} seen, "
+                f"{last['missed']} missed, {last['blanks_pressed']} false presses.)",
+                keys=[seen_key, "r", abort_key])
+            if key == abort_key:
+                if confirm_stop():
+                    raise Aborted
+                continue
+            if key != "r":
+                break
+            practice_note["operator_choice"] = "practised again (operator, after the end)"
+            show_again(again=True)
+            rounds.append(practice_once(len(rounds) + 1))
         dropped_frames = counts["dropped_frames"] - before["dropped_frames"]
         counts.clear()
         counts.update(before, dropped_frames=before["dropped_frames"] + dropped_frames)
@@ -2691,11 +2951,6 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                              blanks_pressed=sum(r["blanks_pressed"] for r in rounds),
                              repeated=len(rounds) > 1, passed=passed(rounds[-1]))
         if show_again is not None:
-            key = backend.show_screen(
-                "Practice finished.\n\nThe real test starts now. There will be no more "
-                f"messages.\n\nPress {seen_key.upper()} to start.", keys=[seen_key, abort_key])
-            if key == abort_key and confirm_stop():
-                raise Aborted
             need_settle(settings.resume_delay_ms)
 
     def check_visibility() -> None:
@@ -2764,6 +3019,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             if monitor.calibration_supported and (settings.tracker_calibrate
                                                   or settings.tracker_validate):
                 calibrate_and_validate()
+                if settings.tracker_window_check:
+                    check_fixation_window()
             else:
                 check_gaze_at_start()
         # Setup only (Block 2) without a blind-spot search: Block 1's instructions would
@@ -2936,6 +3193,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     keys=[seen_key, abort_key])
                 if key == abort_key:
                     raise Aborted
+                check_after_break()
                 need_settle(settings.resume_delay_ms)
     except Aborted:
         aborted = True

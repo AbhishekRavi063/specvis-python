@@ -116,6 +116,8 @@ require(t.calls[0] == "enter" and t.calls[-2:] == ["compute", "leave"]
         "Tobii 5-point calibration: centre and 4 points in from the corners, then compute")
 require([(p[1], p[2]) for p in pts] == [tuple(q) for q in o.gaze_check["calibration"]["order"]],
         f"random order, recorded: {o.gaze_check['calibration']['order']}")
+require(tuple(o.gaze_check["calibration"]["order"][0]) == (0.5, 0.5),
+        "the centre first, the rest in random order (lab, 10 Dec)")
 v = o.gaze_check.get("validation", {})
 require(v.get("passed") and len(v.get("points", [])) == 5
         and abs(v["centre_accuracy_deg"] - 0.3) < 0.05 and abs(v["mean_accuracy_deg"] - 0.3) < 0.05
@@ -214,9 +216,9 @@ require(len(rings) == 5 and len(dots) == 10
         "5 target rings labelled 'R .. deg   L .. deg', a green (right) and red (left) dot each")
 expect = math.degrees(math.atan(0.004 * 302.0 / 334.0))
 require(abs(cal["mean_offset_deg"]["right"] - expect) < 0.05
-        and "average offset" in text and "real accuracy" in text,
+        and "Average offset" in text and "calibrate again" in text,
         f"offset in degrees: {cal['mean_offset_deg']['right']} (expected about {expect:.2f}); "
-        "the screen says the accuracy check gives the real accuracy")
+        "the screen gives the average offset and the keys (3 short lines, 10 Dec)")
 require(o.gaze_check.get("validation") and o.points,
         "SPACE goes on to the accuracy check and the test")
 
@@ -1013,6 +1015,17 @@ try:
 finally:
     bridge.terminate()
     bridge.wait(5)
+
+print("W. the fixation window check after calibration (lab, 10 Dec)")
+t = Tracker(error=0.0)
+o = session(t)
+wc = o.gaze_check.get("window_check") or {}
+dirs = {d["direction"]: d["dot_deg"] for d in wc.get("directions", [])}
+require(set(dirs) == {"right", "up", "left", "down"}
+        and all(d is not None and 2.5 <= d <= 3.2 for d in dirs.values()),
+        f"an eye following the dot is called off just past the 2.5° window, in all 4 directions: {dirs}")
+o = session(Tracker(error=0.0), tracker_window_check=False)
+require("window_check" not in o.gaze_check, "off: no window check")
 
 print("\nALL OK" if ok else "\nFAILURES")
 sys.exit(0 if ok else 1)

@@ -311,7 +311,7 @@ with tempfile.TemporaryDirectory() as tmp:
     win = SpecvisWindow(pdir, root / "output" / "participants.json", PRESETS,
                         pdir / "prior_table.csv", root / "calibration" / "scales.json",
                         root / "calibration" / "ff.json")
-    require(win.test == "block1" and win.f_test.currentText() == "Block 1 only (perimetry)",
+    require(win.test == "block1" and win.f_test.currentText() == "Block 1",
             "default: Block 1 only")
     require(win.job()["test"] == "block1", "the job says block1")
 
@@ -354,11 +354,11 @@ with tempfile.TemporaryDirectory() as tmp:
     require(any("no finished Block 1 run for TEST" in x for x in win.problems())
             and not win.start_button.isEnabled(), "Block 2 only without a Block 1 run: refused")
 
-    win.f_test.setCurrentText("Block 1 + Block 2")
+    win.f_test.setCurrentText("Blocks 1 + 2")
     win.block2_kind = "classic"                 # the old stripes test (flicker is the default)
     win.block2 = b2.app_settings(dict(forced_choice=True, awareness_rating=True))
     win._refresh()
-    require("Test               Block 1 + Block 2 (forced choice, rating on, rates static / "
+    require("Test               Blocks 1 + 2 (forced choice, rating on, rates static / "
             "20, 38 Hz)" in win.f_summary.toPlainText(), "the summary line")
     j = win.job()
     require(j["test"] == "both" and j["block2"]["forced_choice"] is True
@@ -382,13 +382,13 @@ with tempfile.TemporaryDirectory() as tmp:
     win.block2 = b2.app_settings(dlg.values())
     store.save_settings_file(path, "p5", "", settings_to_dict(win.settings), test=win.test,
                              block2=win.block2)
-    win.f_test.setCurrentText("Block 1 only (perimetry)")
+    win.f_test.setCurrentText("Block 1")
     win.block2 = b2.app_defaults()
     back = store.load_settings_file(path)
     win._apply_test(back)
     require(win.test == "both" and win.block2["phases"] == [[0.0], [6.0, 10.0]]
             and abs(win.block2["spatial_frequency_cpd"] - 2.0) < 1e-9
-            and win.f_test.currentText() == "Block 1 + Block 2",
+            and win.f_test.currentText() == "Blocks 1 + 2",
             "a preset round-trips the Test choice and the Block 2 settings")
     old4 = store.load_settings_file(PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json")
     win._apply_test(old4)

@@ -411,11 +411,11 @@ with tempfile.TemporaryDirectory() as tmp:
                         pdir / "prior_table.csv", root / "calibration" / "scales.json",
                         root / "calibration" / "ff.json")
     require(win.block2_kind == "flicker", "new Block 2 (flicker) is the default")
-    win.f_test.setCurrentText("Block 1 + Block 2")
+    win.f_test.setCurrentText("Blocks 1 + 2")
     win._refresh()
     require("flicker perimetry, Block 2 30 / 40 Hz, on/off, 0.5 s patch" in win.f_summary.toPlainText(),
             "summary line names the flicker test")
-    win.f_test.setCurrentText("Blocks 1 + 2 + 3 (in a row)")
+    win.f_test.setCurrentText("Blocks 1 + 2 + 3")
     require(win.test == "all" and "Block 2 30 / 40 Hz, Block 3 6 / 10 / 20 Hz"
             in win.f_summary.toPlainText(), "Blocks 1 + 2 + 3 in the Test list")
     j = win.job()
@@ -440,7 +440,7 @@ with tempfile.TemporaryDirectory() as tmp:
     win.patient = win.people.get("OTHER")
     require(any("that run is TEST" in x for x in win.problems()),
             "continuing someone else's run is refused")
-    win.f_test.setCurrentText("Block 1 + Block 2")
+    win.f_test.setCurrentText("Blocks 1 + 2")
     require(win.continue_choice is None, "changing the Test choice drops the continue")
 
     dlg = FlickerDialog(win, win.flicker, 239.96, "test", 52, "test", block1_sf=4.0)

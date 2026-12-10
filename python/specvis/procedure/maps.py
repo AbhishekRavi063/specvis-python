@@ -129,7 +129,9 @@ def _title(meta: Optional[dict]) -> Tuple[str, str]:
     date = str(meta.get("started", ""))[:16].replace("T", " ")
     bits = [date, f"{meta.get('counts', {}).get('trials', '?')} trials",
             f"{meta.get('duration_s', 0) / 60:.1f} min"]
-    if s.get("pilot_mode"):
+    if s.get("strategy") == "full_threshold":
+        bits.append("Full Threshold")            # pilot mode does nothing there (10 Dec)
+    elif s.get("pilot_mode"):
         bits.append("pilot mode")
     if not meta.get("calibration", {}).get("calibrated", False):
         bits.append("contrast nominal (screen not calibrated)")
@@ -254,7 +256,10 @@ def _blind_spot_edges_only(ax, meta: Optional[dict], to_xy, zorder: int) -> str:
         ex, ey = to_xy(float(e["xy"][0]), float(e["xy"][1]))
         ax.plot(ex, ey, "o", ms=5, mfc="white", mec=_RED, mew=1.4, zorder=zorder + 2)
     state = "stopped" if m.get("status") == "aborted" else "not mapped"
-    return f"blind spot {state}: {len(found)} edge(s) found"
+    text = f"blind spot {state}: {len(found)} edge(s) found"
+    if m.get("reason"):                   # say why (lab, 10 Dec: "implausible size ...")
+        text += f" ({m['reason']}; average position used)"
+    return text
 
 
 def healthy_limit(meta: Optional[dict]) -> float:
@@ -491,7 +496,11 @@ def draw_contour_map(summary_rows: Sequence[dict], path: pathlib.Path, *,
     cmap = ListedColormap(_colours(len(levels) - 1, scheme))
     norm = BoundaryNorm(levels, cmap.N)
     mesh = ax.contourf(gx, gy, grid, levels=levels, cmap=cmap, norm=norm)
-    ax.contour(gx, gy, grid, levels=levels, colors="white", linewidths=0.4, alpha=0.6)
+    # Lines between the colour bands only: the 0 dB line wandered through the
+    # not-seen area as noise (lab, 10 Dec).
+    if len(levels) > 2:
+        ax.contour(gx, gy, grid, levels=levels[1:-1], colors="white", linewidths=0.4,
+                   alpha=0.6)
 
     if dropped_points and oval is None:   # one hatched box around the skipped points
         dx = [float(x) for x, _ in dropped_points]

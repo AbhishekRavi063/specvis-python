@@ -42,6 +42,7 @@ Maps are kept in python/calibration/flatfield_maps.json (local, never on GitHub)
 from __future__ import annotations
 
 import argparse
+import math
 import csv
 import json
 import pathlib
@@ -81,6 +82,12 @@ def parse_args(argv=None):
     ap.add_argument("--cd", type=float, default=10.0, help="--check: the background, cd/m2")
     ap.add_argument("--places", default=",".join(p for p in photometry.PLACES if p != "centre"),
                     help="--check: places to check")
+    ap.add_argument("--at-deg", default="", metavar="X,Y;X,Y",
+                    help="--check (ColorCAL): check at these FIELD positions in degrees "
+                         "(e.g. a run's 'not seen' points) instead of --places; "
+                         "0,0 = the screen centre")
+    ap.add_argument("--distance-mm", type=float, default=570.0,
+                    help="--at-deg: the eye-screen distance the degrees refer to")
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--settle", type=float, default=1.5)
     ap.add_argument("--port", default=None)
@@ -204,6 +211,19 @@ def check(args) -> int:
         ui.set_grey(level)
         win.backgroundFit = None             # PsychoPy must not rescale the image
         places = [p.strip() for p in args.places.split(",") if p.strip()]
+        targets = [(p,) + tuple(photometry.place_pixels(p, ui.size[0], ui.size[1], fx, fy))
+                   for p in places]
+        if args.at_deg:
+            # Lab, 10 Dec 2026: check the correction exactly where the test's patches go
+            # (field degrees -> mm on the screen at --distance-mm -> pixels, y up).
+            targets = []
+            for pair in args.at_deg.replace(" ", "").split(";"):
+                if not pair:
+                    continue
+                xd, yd = (float(v) for v in pair.split(","))
+                targets.append((f"({xd:g},{yd:g})",
+                                args.distance_mm * math.tan(math.radians(xd)) * ui.px_per_mm,
+                                args.distance_mm * math.tan(math.radians(yd)) * ui.px_per_mm))
 
         def phase(show_corrected: bool):
             win.backgroundImage = corrected if show_corrected else None
@@ -222,10 +242,9 @@ def check(args) -> int:
 
         print(f"\nA/B check of '{fmap.name}' at grey {level} ({args.cd:g} cd/m2 by "
               f"'{scales[0].name}'), strength {ff.strength:g}:")
-        for i, place in enumerate(places, 1):
-            x, y = photometry.place_pixels(place, ui.size[0], ui.size[1], fx, fy)
+        for i, (place, x, y) in enumerate(targets, 1):
             win.backgroundImage = None
-            ui.show_target(f"Check {i} of {len(places)}: {place.upper()}\n\nPut the ColorCAL "
+            ui.show_target(f"Check {i} of {len(targets)}: {place.upper()}\n\nPut the ColorCAL "
                            "on the cross, touching lightly.\nIt stays there for 3 readings "
                            "(plain, corrected, plain).\n\nENTER = go.   (ESC stops)", x, y)
             if ui.wait_key() == "escape":

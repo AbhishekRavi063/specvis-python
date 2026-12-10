@@ -32,8 +32,8 @@ from typing import Callable, List, Optional
 
 import numpy as np
 from PyQt6.QtCore import QDate, QProcess, Qt, QTimer, QUrl
-from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QImage, QPainter,
-                         QPen, QPixmap)
+from PyQt6.QtGui import (QColor, QDesktopServices, QDoubleValidator, QFont, QGuiApplication, QImage, QPainter,
+                         QIntValidator, QPen, QPixmap)
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog,
                              QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                              QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -41,6 +41,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit,
                              QProgressBar, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QTableWidget,
                              QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
+from . import no_wheel
 from ..core.contrast_db import to_db
 from ..core.flatfield import FlatFieldMap, FlatFieldStore
 from ..core.gabor import GaborParameters, minimum_renderable_contrast, render_brightness
@@ -366,11 +367,20 @@ class PatientDialog(QDialog):
         self.f_lens.setPlaceholderText("D, e.g. -6.00")
         self.rx = {}
         rx_rows = []
-        for side, label in (("r", "Right eye Rx"), ("l", "Left eye Rx")):
+        # Lab, 11 Dec: each eye's glasses power, always shown, optional, numbers only.
+        for side, label in (("r", "Right eye power (optional)"),
+                            ("l", "Left eye power (optional)")):
             boxes = []
-            for k, hint in (("sphere", "sph D"), ("cyl", "cyl D"), ("axis", "axis °")):
+            for k, hint in (("sphere", "sph D, e.g. -1.25"), ("cyl", "cyl D, e.g. -0.50"),
+                            ("axis", "axis 0-180°")):
                 e = QLineEdit(getattr(p, f"{k}_{side}"))
                 e.setPlaceholderText(hint)
+                if k == "axis":
+                    e.setValidator(QIntValidator(0, 180, e))
+                else:
+                    v = QDoubleValidator(-30.0, 30.0, 2, e)
+                    v.setNotation(QDoubleValidator.Notation.StandardNotation)
+                    e.setValidator(v)
                 self.rx[f"{k}_{side}"] = e
                 boxes.append(e)
             rx_rows.append((label, _pair(*boxes)))
@@ -382,8 +392,8 @@ class PatientDialog(QDialog):
         form.addRow("Age", self.f_age)
         form.addRow("Tested eye", self.f_eye)
         form.addRow("Correction worn", self.f_corr)
-        self.extra_rows = [("Lens power used", self.f_lens)] + rx_rows
-        for label, w in self.extra_rows:
+        self.extra_rows = [("Lens power used", self.f_lens)]
+        for label, w in self.extra_rows + rx_rows:
             form.addRow(label, w)
         form.addRow(self.hint)
         self.form = form
@@ -403,7 +413,8 @@ class PatientDialog(QDialog):
         return "" if c.startswith("(") else c
 
     def _corr_changed(self, *_) -> None:
-        """Lens and prescription rows only when a correction is worn; the age-40 hint."""
+        """The lens row only when a correction is worn (each eye's power is always
+        shown, 11 Dec); the age-40 hint."""
         worn = self._correction() not in ("", "none")
         for label, w in self.extra_rows:
             self.form.setRowVisible(w, worn)
@@ -661,10 +672,26 @@ class ResultsDialog(QDialog):
             row.addWidget(_button(f"Test the {other} eye now", lambda: self.done(self.OTHER_EYE)))
             row.addWidget(_button("Repeat this eye", lambda: self.done(self.REPEAT)))
         row.addStretch(1)
+        # Lab, 10 Dec: optional check of the "not seen" points: each shown steady at
+        # maximum contrast on the test screen (tools/show_points.py), with a control.
+        n_blind = sum(1 for r in self.rows if r.get("category") == "blind")
+        b_points = _button(f"Check not-seen points ({n_blind})", self._show_points)
+        b_points.setEnabled(n_blind > 0)
+        b_points.setToolTip("Optional: shows each point marked 'not seen' STEADY at maximum "
+                            "contrast on the test screen (first a control point), to confirm "
+                            "by eye. RIGHT/LEFT next/previous, P patch on/off, M marker, "
+                            "ESC closes. Nothing is saved.")
+        row.addWidget(b_points)
         row.addWidget(_button("Open folder", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(info.folder)))))
         row.addWidget(_button("Close", self.reject))
         v.addLayout(row)
+
+    def _show_points(self) -> None:
+        """Start the not-seen points viewer for this run in its own process (its own
+        full-screen window, like the test itself)."""
+        tool = pathlib.Path(__file__).resolve().parents[2] / "tools" / "show_points.py"
+        QProcess.startDetached(sys.executable, [str(tool), str(self.info.folder)])
 
     def _checks_label(self) -> QLabel:
         info = self.info
@@ -680,9 +707,10 @@ class ResultsDialog(QDialog):
                                                      "SESSION NOT VALID - repeat this eye")
         lines = [f"<b style='color:{'#0F6E56' if info.valid else '#A32D2D'};font-size:18px'>"
                  f"{info.participant_id} &nbsp; {info.eye} eye &nbsp; - &nbsp; {state}</b>",
-                 f"{info.trials} trials, {info.duration_min:.1f} min &nbsp;|&nbsp; pilot mode "
-                 f"{'on' if info.pilot_mode else 'off'} &nbsp;|&nbsp; "
-                 f"false presses {rate('false_alarms')} [{tick[c.get('false_alarms', False)]}]"
+                 f"{info.trials} trials, {info.duration_min:.1f} min &nbsp;|&nbsp; "
+                 + ("" if self.meta.get("settings", {}).get("strategy") == FULL_THRESHOLD
+                    else f"pilot mode {'on' if info.pilot_mode else 'off'} &nbsp;|&nbsp; ")
+                 + f"false presses {rate('false_alarms')} [{tick[c.get('false_alarms', False)]}]"
                  f" &nbsp; missed strong {rate('misses')} [{tick[c.get('misses', False)]}]"
                  f" &nbsp; fixation losses {rate('fixation')} [{tick[c.get('fixation', False)]}]"]
         lines += [FAILURE_REASONS[k] for k, ok in c.items() if not ok and k in FAILURE_REASONS]
@@ -1076,8 +1104,8 @@ class ProcedureDialog(QDialog):
 
 #: In the order Aflah gave (6 Dec): Block 1 only, Blocks 1 + 2, all three; then single
 #: flicker blocks (to redo or continue one).
-TESTS = {"Block 1 only (perimetry)": "block1", "Block 1 + Block 2": "both",
-         "Blocks 1 + 2 + 3 (in a row)": "all", "Block 2 only": "block2",
+TESTS = {"Block 1": "block1", "Blocks 1 + 2": "both",
+         "Blocks 1 + 2 + 3": "all", "Block 2 only": "block2",
          "Block 3 only": "block3"}
 #: Tests that run on an earlier Block 1 run (no perimetry now).
 ONLY_TESTS = ("block2", "block3")
@@ -1545,6 +1573,7 @@ class SpecvisWindow(QMainWindow):
                  scales_file: pathlib.Path = store.SCALES_FILE,
                  flatfield_file: Optional[pathlib.Path] = None):
         super().__init__()
+        no_wheel.install()                 # the wheel never changes a dropdown (10 Dec)
         self.perimetry_dir = pathlib.Path(perimetry_dir)
         self.presets_dir = pathlib.Path(presets_dir)
         self.presets = store.list_presets(self.presets_dir)
@@ -2125,7 +2154,7 @@ class SpecvisWindow(QMainWindow):
             bl.addLayout(_row([_lab(name, 190, 40, 18), box], spacing=10))
         self.f_test = _fixed(QComboBox(), 200, 40)
         self.f_test.addItems(list(TESTS))
-        self.f_test.setToolTip("Block 1 only: the perimetry.  Blocks 1 + 2 + 3: one session, "
+        self.f_test.setToolTip("Block 1: the perimetry only.  Blocks 1 + 2 + 3: one session, "
                                "the setup once, then flicker Block 2 (30, 40 Hz) and Block 3 "
                                "(6, 10, 20 Hz) on the map just measured.  Block 2 only / "
                                "Block 3 only: that block on this person's latest finished "
@@ -2156,10 +2185,11 @@ class SpecvisWindow(QMainWindow):
         self.b_proc_settings = _fixed(_button("Settings", self.procedure_settings), 200, 40)
         br.addLayout(_row([_lab("", 190, 40), self.b_proc_settings], spacing=10))
         self.f_pilot = _fixed(QCheckBox("On"), 200, 40)
+        self.l_pilot = _lab("Pilot mode", 190, 40, 18)
         self.f_pilot.setToolTip("ON for the 15-20 table people, with ZEST (full) (builds the normal table); "
                                 "OFF afterwards (uses the table)")
         self.f_pilot.toggled.connect(self._read)
-        br.addLayout(_row([_lab("Pilot mode", 190, 40, 18), self.f_pilot], spacing=10))
+        br.addLayout(_row([self.l_pilot, self.f_pilot], spacing=10))
         bottom.addStretch(1)
         bottom.addWidget(_box(bl, 450))
         bottom.addWidget(_vseparator())
@@ -2680,6 +2710,15 @@ class SpecvisWindow(QMainWindow):
         self.b_block1_run.setEnabled(self.test in ONLY_TESTS and not self.continue_choice)
         for w in (self.f_procedure, self.b_proc_settings, self.f_pilot):
             w.setEnabled(self.test not in ONLY_TESTS)
+        # Lab, 10 Dec: show a block button only when it applies (greyed-out buttons made
+        # the section look cluttered), and pilot mode only for the ZEST procedures (Full
+        # Threshold starts from its own growth pattern: pilot mode does nothing there).
+        self.b_block2.setVisible(blk2)
+        self.b_block1_run.setVisible(self.test in ONLY_TESTS)
+        self.b_continue.setVisible(blk2)
+        pilot_used = self.settings.strategy != FULL_THRESHOLD and self.test not in ONLY_TESTS
+        self.f_pilot.setVisible(pilot_used)
+        self.l_pilot.setVisible(pilot_used)
         problems = self.problems()
         if problems:
             lines += ["", "BEFORE YOU CAN START:"] + ["  - " + x for x in problems]

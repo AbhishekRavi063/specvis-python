@@ -48,3 +48,11 @@ __pycache__/
 .idea/
 .vscode/
 *.swp
+
+# Literature PDFs (copyrighted, never on GitHub)
+papers/
+
+# Local lab files: patches, saved tracker set-ups, screen calibrations (this PC only)
+*.patch
+tracker_display_area*.json
+python/calibration/

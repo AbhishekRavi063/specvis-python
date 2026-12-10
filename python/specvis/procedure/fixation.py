@@ -33,6 +33,8 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
+
 Gaze = Optional[Tuple[float, float]]           # field degrees from the +, or None
 Sample = Tuple[float, Gaze]                    # (time.perf_counter(), gaze)
 
@@ -834,6 +836,21 @@ def monitor_for(mode: str, eye: str) -> FixationMonitor:
     if mode == FIX_MOUSE:
         return MouseMonitor()
     return NoMonitor()
+
+
+def gaze_offset_now(monitor, wait_ms, total_ms: float = 1000.0, poll_ms: float = 50.0):
+    """After a break (lab, 10 Dec): the person looks at the +; the median distance of the
+    gaze from it (deg) over ``total_ms``, and the share of samples with gaze.
+    ``wait_ms(ms)`` keeps the + on the screen meanwhile. (None, frac) without gaze."""
+    got = []
+    for _ in range(max(1, int(total_ms / poll_ms))):
+        got.append(monitor.current())
+        wait_ms(poll_ms)
+    valid = [g for g in got if g is not None]
+    frac = len(valid) / len(got)
+    if not valid:
+        return None, frac
+    return float(np.median([math.hypot(*g) for g in valid])), frac
 
 
 def judge_patch(gaze: Sequence[Gaze], tolerance_deg: float, min_valid: float = 0.5,
