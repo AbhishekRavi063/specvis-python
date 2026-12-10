@@ -41,6 +41,8 @@
     "tracker_monocular_calibration": true,
     "blind_spot_map": true,
     "blind_spot_probe": true,
-    "practice_trials": 8
+    "practice_trials": 8,
+    "blind_spot_map_every_session": true,
+    "blind_spot_centre_trials": 3
   }
 }

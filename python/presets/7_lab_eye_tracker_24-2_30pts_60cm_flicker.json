@@ -44,7 +44,9 @@
     "practice_trials": 8,
     "blind_spot_probe_db_below_max": [
       0.0
-    ]
+    ],
+    "blind_spot_map_every_session": true,
+    "blind_spot_centre_trials": 3
   },
   "test": "all",
   "block2": {
