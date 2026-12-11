@@ -1288,6 +1288,9 @@ class FlickerDialog(QDialog):
         self.start_b1.setChecked(bool(v["start_from_block1"]))
         self.again = QCheckBox("Repeat trials with an eye movement")
         self.again.setChecked(bool(v["repeat_broken"]))
+        self.quick = QCheckBox("2-down-1-up QUICK (about a third shorter; 11 Dec). Off = the "
+                               "7 Dec rule (8 reversals)")
+        self.quick.setChecked(bool(v["quick"]))
         self.task = _label("", "small")
         form.addRow(self.task)
         form.addRow("Method", self.method)
@@ -1307,6 +1310,7 @@ class FlickerDialog(QDialog):
         form.addRow(self.blind)
         form.addRow(self.start_b1)
         form.addRow(self.again)
+        form.addRow(self.quick)
         self.info = QLabel("")
         self.info.setWordWrap(True)
         self.info.setMinimumWidth(520)
@@ -1320,6 +1324,7 @@ class FlickerDialog(QDialog):
         self.ok_button = b.button(QDialogButtonBox.StandardButton.Ok)
         form.addRow(b)
         self.blind.toggled.connect(self._update)
+        self.quick.toggled.connect(self._update)
         self.freqs.textChanged.connect(self._update)
         self.freqs3.textChanged.connect(self._update)
         self.flicker.currentIndexChanged.connect(self._update)
@@ -1346,7 +1351,7 @@ class FlickerDialog(QDialog):
                     catch_fraction=self.catch.value() / 100.0, break_every=self.brk.value(),
                     start_from_block1=self.start_b1.isChecked(),
                     blind_spot=self.blind.isChecked(),
-                    repeat_broken=self.again.isChecked())
+                    repeat_broken=self.again.isChecked(), quick=self.quick.isChecked())
 
     def problem(self) -> Optional[str]:
         try:
@@ -1366,13 +1371,18 @@ class FlickerDialog(QDialog):
         self.answer.setEnabled(not zest)
         self.catch.setEnabled(not zest)
         self.answers.setEnabled(method == fl.ZEST_FC)
+        self.quick.setEnabled(method == fl.UPDOWN_FC)
         forced = ("Forced choice: after every patch LEFT arrow = horizontal stripes, RIGHT = "
                   "vertical, guessing if nothing was seen; no time limit; no catch trials. ")
         self.task.setText(
             forced + "2-down-1-up: 2 right in a row -> 2 dB fainter, 1 wrong -> 2 dB "
             "stronger, 1 dB after the first reversal (contrast x1.585, then x1.259; "
-            "dB = 10 log10(1/C)); from the strongest contrast; 8 reversals, threshold = "
-            "mean of the last 6." if method == fl.UPDOWN_FC else
+            "dB = 10 log10(1/C)); from the strongest contrast; "
+            + ("QUICK: on the way down 1 right is enough for the next step, until the "
+               "first wrong; 6 reversals, threshold = mean of the last 4; within 2 dB of "
+               "the strongest = not seen." if self.quick.isChecked() else
+               "8 reversals, threshold = mean of the last 6.")
+            if method == fl.UPDOWN_FC else
             forced + "ZEST allows for the 50 % guessing." if zest else
             "LEFT arrow = horizontal stripes, RIGHT = vertical, nothing if not seen. A right "
             "answer counts as seen (4-2 staircase).")

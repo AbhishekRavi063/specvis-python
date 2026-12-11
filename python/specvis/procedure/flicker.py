@@ -24,6 +24,21 @@ reversals, threshold = mean of the last 6, ~71 % correct; see
 there end it as "not seen at maximum" (our suggestions, so a spot blind to one frequency
 is not missed). The ZEST below remains an option.
 
+**Quick 2-down-1-up (default since 11 Dec; user: "as little time as possible")**: same
+steps, but on the way down from the strongest contrast ONE right answer is enough for the
+next step until the first wrong one; 6 reversals, threshold = mean of the last 4; a
+threshold within 2 dB of the strongest contrast counts as "not seen at maximum". Simulated
+people: ~26 answers per seen spot instead of ~38 (+-2.4 dB instead of +-1.9; blind spots
+found ~90 % instead of ~93-95 %). ``quick=False`` = the 7 Dec rule. Our suggestion; Aflah
+to confirm.
+
+**Wrong flicker speed (11 Dec)**: every train's real rate is computed from its own frame
+times. A train more than 1 Hz off does not count (note WRONG_RATE) and its staircase is
+not moved, so it is shown again later; 5 in a row stop the block and ask the operator
+(ESC = stop, SPACE = count them anyway, WRONG_RATE_COUNTED). The lab PC's frames slow
+down after on-screen text (30 Hz ran at ~22 Hz), so this keeps such trials out of the
+thresholds. The times are the software's own report, not a photodiode.
+
 **Forced choice with ZEST** (Aflah, 6 Dec: "forced choice ... response
 window until they respond"; "go with ZEST"). The stripes are horizontal or vertical; the
 person must ALWAYS answer, LEFT arrow = horizontal, RIGHT arrow = vertical, guessing if
@@ -121,6 +136,18 @@ TYPICAL_PRESENTATIONS_ZEST = 12
 #: 2-down-1-up from the strongest contrast, 8 reversals: ~32 at seen spots, ~10 at blind
 #: ones (simulated people, 7 Dec); 32 keeps the estimate on the safe side.
 TYPICAL_PRESENTATIONS_UPDOWN = 32
+#: The quick 2-down-1-up (default since 11 Dec): ~26 at seen spots, ~11 at blind ones.
+TYPICAL_PRESENTATIONS_QUICK = 26
+#: The quick 2-down-1-up (user, 11 Dec: "as little time as possible"). Simulated people
+#: (2400 seen spots, 750 blind; slope 3.5, lapse 3 %): the 7 Dec rule needs ~38 answers
+#: per seen spot (+-1.9 dB, blind spots found 95 %); the quick one ~26 (-32 %; +-2.4 dB,
+#: +0.5 dB bias, blind spots found ~90 %). Our suggestion; Aflah to confirm.
+QUICK_REVERSALS, QUICK_USE_LAST, QUICK_NEAR_TOP_DB = 6, 4, 2.0
+#: Wrong flicker speed (11 Dec): a train whose real rate (from its own frame times) is
+#: off by more than this does not count and is shown again later; this many in a row
+#: stop the block and ask the operator (the lab PC's frames slow down after text).
+RATE_TOLERANCE_HZ = 1.0
+RATE_STOP_AFTER = 5
 #: Forced choice: the answer typically comes this long after the patch ends (our
 #: estimate, to check on the first runs).
 TYPICAL_ANSWER_MS = 750.0
@@ -204,6 +231,13 @@ class FlickerSettings(Block2Settings):
     ud_max_trials: int = 60
     ud_wrong_at_max: int = 3
     ud_start_at_max: bool = True
+    #: Quick 2-down-1-up (default since 11 Dec, to save time; see QUICK_REVERSALS):
+    #: one right answer per step on the way down until the first wrong one, stop after
+    #: 6 reversals (mean of the last 4), and a threshold within 2 dB of the strongest
+    #: contrast = "not seen at maximum". Off = the 7 Dec rule (ud_reversals, ud_use_last).
+    quick: bool = True
+    #: The real flicker rate of every train is checked (see RATE_TOLERANCE_HZ); 0 = off.
+    rate_tolerance_hz: float = RATE_TOLERANCE_HZ
 
     @property
     def forced_choice_zest(self) -> bool:
@@ -304,11 +338,14 @@ class FlickerSettings(Block2Settings):
                             anchor_top_trials=self.zest_first_at_max)
 
     def updown(self, top: float = 1.0, floor: float = 0.001) -> UpDownSettings:
+        q = self.quick
         return UpDownSettings(min_contrast=floor, max_contrast=top,
                               coarse_step_db=self.ud_coarse_db, fine_step_db=self.ud_fine_db,
-                              reversals=self.ud_reversals, use_last=self.ud_use_last,
+                              reversals=QUICK_REVERSALS if q else self.ud_reversals,
+                              use_last=QUICK_USE_LAST if q else self.ud_use_last,
                               max_trials=self.ud_max_trials,
-                              wrong_at_max=self.ud_wrong_at_max)
+                              wrong_at_max=self.ud_wrong_at_max, quick_descent=q,
+                              near_top_db=QUICK_NEAR_TOP_DB if q else 0.0)
 
     def new_location(self, start: float, top: float = 1.0, floor: float = 0.001):
         """One spot x frequency's threshold search, starting at ``start`` contrast."""
@@ -356,8 +393,9 @@ def estimate(settings: FlickerSettings, n_places: int) -> Dict[str, float]:
     staircase, 12 per forced-choice ZEST, 32 per 2-down-1-up, the answer ~0.75 s after a forced-choice patch,
     ~20 s per break, ~15 s per practice round)."""
     zest = settings.must_answer
-    per = {UPDOWN_FC: TYPICAL_PRESENTATIONS_UPDOWN, ZEST_FC: TYPICAL_PRESENTATIONS_ZEST}.get(
-        settings.method, TYPICAL_PRESENTATIONS)
+    per = {UPDOWN_FC: (TYPICAL_PRESENTATIONS_QUICK if settings.quick
+                       else TYPICAL_PRESENTATIONS_UPDOWN),
+           ZEST_FC: TYPICAL_PRESENTATIONS_ZEST}.get(settings.method, TYPICAL_PRESENTATIONS)
     patches = n_places * len(settings.frequencies) * per
     catches = round(settings.catch_used * patches)
     trials = patches + catches
@@ -490,7 +528,8 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
     monitor = fixation_monitor or monitor_for(settings.fixation_monitoring, settings.eye)
     places = settings.places()
     block1_meta = load_block1(settings.block1_folder)[1] if settings.block1_folder else {}
-    zero = dict(trials=0, catch=0, repeated=0, fixation_breaks=0, dropped_frames=0)
+    zero = dict(trials=0, catch=0, repeated=0, fixation_breaks=0, dropped_frames=0,
+                wrong_rate=0)
     started = time.strftime("%Y-%m-%dT%H:%M:%S")
 
     def stopped(setup=None) -> FlickerOutcome:
@@ -600,6 +639,8 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
     answer_keys = list(ANSWER_KEYS)
     forced = settings.must_answer
     practice_rows: List[dict] = []
+    #: Wrong flicker speed: trains in a row, and the operator's "count them anyway".
+    rate = dict(in_a_row=0, accepted=False, last_real="")
 
     def wait(ms: float) -> None:
         key, _ = backend.wait_for_key([abort_key], ms, fixation=fixation)
@@ -655,6 +696,10 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             timing["real_hz"] = (round(shown_hz(k, 1000.0 / med, settings.flicker), 2)
                                  if med and med > 0 else "")
             monitor.patch_shown(t_on, t_off)
+        wrong_rate = (not catch and settings.rate_tolerance_hz > 0
+                      and timing["real_hz"] != ""
+                      and abs(timing["real_hz"] - shown_hz(k, refresh, settings.flicker))
+                      > settings.rate_tolerance_hz)
         anticipated = any(rt < settings.anticipation_ms for _, rt in presses)
         on_time = [(key, rt) for key, rt in presses if rt >= settings.anticipation_ms]
         if forced:
@@ -709,6 +754,16 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                    dropped_frames=dropped, **timing, gap_ms=round(gap),
                    reaction_ms_from_onset="" if rt is None else round(rt),
                    gaze_max_deg="", gaze_valid_pct="", counts=1, note=" ".join(notes))
+        if wrong_rate:
+            counts["wrong_rate"] += 1
+            rate["in_a_row"] += 1
+            rate["last_real"] = timing["real_hz"]
+            if rate["accepted"]:
+                row.update(note=" ".join(["WRONG_RATE_COUNTED"] + notes))
+            else:
+                row.update(counts=0, note=" ".join(["WRONG_RATE"] + notes))
+        elif not catch:
+            rate["in_a_row"] = 0
         if watching and not catch:
             ok, worst, frac = judge_patch(monitor.between(t_on, t_off),
                                           settings.fixation_tolerance_deg,
@@ -717,7 +772,9 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                        gaze_valid_pct=round(100 * frac))
             if not ok:
                 counts["fixation_breaks"] += 1
-                row.update(counts=0, note=" ".join(["FIXATION_BREAK"] + notes))
+                row.update(counts=0, note=" ".join(["FIXATION_BREAK"] + [
+                    n for n in str(row["note"]).split() if n.startswith("WRONG_RATE")]
+                    + notes))
         if not catch:
             track.presentations += 1
             track.next_orientation = VERTICAL if orientation == HORIZONTAL else HORIZONTAL
@@ -832,6 +889,19 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             track = rng.choice(choice)
             last_place = track.place.name
             one(track, 0.0)
+            if rate["in_a_row"] >= RATE_STOP_AFTER and not rate["accepted"]:
+                asked = shown_hz(k_of[track.requested_hz], refresh, settings.flicker)
+                key = backend.show_screen(
+                    f"For the operator. The last {rate['in_a_row']} flickers ran at the "
+                    f"wrong speed (last one {rate['last_real']} Hz instead of "
+                    f"{asked:g} Hz): the screen is too slow.\nThose trials were NOT "
+                    "counted.\n\nESC = stop this block (everything so far is saved)\n"
+                    "SPACE = go on and count them anyway (marked WRONG_RATE_COUNTED)",
+                    keys=["space", abort_key])
+                if key == abort_key:
+                    raise Aborted
+                rate["accepted"] = True
+                wait(settings.resume_delay_ms)
     except Aborted:
         aborted = True
     finally:
@@ -873,7 +943,8 @@ def replay(tracks: List[Track], old_rows: List[dict]) -> Tuple[List[dict], Dict[
     given. Refuses (SessionError) when a contrast does not match what the staircase
     would have shown -- then the settings or the Block 1 map are not the same."""
     by_key = {(t.place.name, float(t.requested_hz)): t for t in tracks}
-    counts = dict(trials=0, catch=0, repeated=0, fixation_breaks=0, dropped_frames=0)
+    counts = dict(trials=0, catch=0, repeated=0, fixation_breaks=0, dropped_frames=0,
+                  wrong_rate=0)
     rows = []
     for r in old_rows:
         r = dict(r)
@@ -906,6 +977,8 @@ def replay(tracks: List[Track], old_rows: List[dict]) -> Tuple[List[dict], Dict[
             counts["repeated"] += 1
             if "FIXATION_BREAK" in str(r.get("note", "")):
                 counts["fixation_breaks"] += 1
+        if "WRONG_RATE" in str(r.get("note", "")):
+            counts["wrong_rate"] += 1
         rows.append(r)
     return rows, counts
 
@@ -941,6 +1014,8 @@ def continue_settings(folder) -> Tuple[FlickerSettings, List[dict]]:
         raise SessionError(f"{folder.name} was saved with the old dB formula (20 x log10, "
                            "before 8 Dec 2026), so it cannot be continued: run the block "
                            "again")
+    if "quick" not in (meta.get("settings") or {}):
+        d["quick"] = False                  # saved before the quick rule (11 Dec)
     d["setup"] = True
     return FlickerSettings(**d), rows
 
@@ -1077,7 +1152,9 @@ def write_outputs(outcome: FlickerOutcome, directory: pathlib.Path,
 def results_text(outcome: FlickerOutcome) -> str:
     lines = [f"Block {outcome.settings.block}: flicker perimetry"
              + ("  (STOPPED EARLY)" if outcome.aborted else ""),
-             f"{outcome.settings.method}, {outcome.settings.flicker}, screen "
+             f"{outcome.settings.method}"
+             + (" quick" if outcome.settings.method == UPDOWN_FC and outcome.settings.quick
+                else "") + f", {outcome.settings.flicker}, screen "
              f"{outcome.refresh_hz:.2f} Hz", ""]
     for r in outcome.overall():
         if r["condition"] == "all":
@@ -1097,6 +1174,9 @@ def results_text(outcome: FlickerOutcome) -> str:
                if allr["catch_trials"] else "No catch trials"),
               f"Eye off the +: {outcome.counts['fixation_breaks']}   dropped frames: "
               f"{outcome.counts['dropped_frames']}",
+              (f"WRONG FLICKER SPEED: {outcome.counts.get('wrong_rate', 0)} trains "
+               "(screen too slow; see trials.csv note WRONG_RATE)"
+               if outcome.counts.get("wrong_rate") else "Flicker speed: right in every train"),
               describe_flat_field(outcome.flat_field)]
     return "\n".join(lines)
 
@@ -1107,7 +1187,7 @@ APP_FIELDS = ("method", "frequencies", "block3_frequencies", "flicker",
               "spatial_frequency_cpd", "diameter_degrees", "train_ms", "iti_min_ms",
               "iti_max_ms", "response_ms", "catch_fraction", "break_every",
               "start_from_block1", "blind_spot", "repeat_broken", "zest_max_trials",
-              "practice_trials")
+              "practice_trials", "quick")
 _LISTS = ("frequencies", "block3_frequencies")
 
 

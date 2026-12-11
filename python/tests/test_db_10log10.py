@@ -3,6 +3,7 @@ patches as the old "8-4" (20 x log10), and old saved files converted, never misr
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import pathlib
@@ -193,7 +194,7 @@ from specvis.procedure import flicker as fl  # noqa: E402
 fd = fl.FlickerSettings()
 require((fd.ud_coarse_db, fd.ud_fine_db) == (2.0, 1.0) and fd.db_scale == 10.0,
         "2-down-1-up steps 2 then 1 dB (Aflah's '4 then 2' in the old 20 log10)")
-u = fd.new_location(0.05, top=0.9, floor=0.002)
+u = dataclasses.replace(fd, quick=False).new_location(0.05, top=0.9, floor=0.002)  # 7 Dec rule
 lv = [u.next_level()]
 for a in (True, True, False, True, True):
     u.record(a)

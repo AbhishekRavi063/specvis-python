@@ -55,6 +55,18 @@ class UpDownSettings:
     use_last: int = 6
     max_trials: int = 50
     wrong_at_max: int = 4
+    #: Quick descent (11 Dec, to save time): until the first wrong answer, ONE right
+    #: answer is enough for the next, fainter step (1-down), so a seen spot walks down
+    #: from the strongest contrast in half the patches. From the first wrong answer on
+    #: it is the normal 2-down-1-up. A blind spot is right only half the time, so it
+    #: stays near the top. Off = the 7 Dec rule from the first patch.
+    quick_descent: bool = False
+    #: Near the top = not seen (11 Dec): a staircase that ends with its threshold less
+    #: than this many dB below the strongest contrast is called "not seen at maximum".
+    #: A blind spot answers right half the time by luck, so its reversals sit at the
+    #: top; this catches the ones that never collect ``wrong_at_max`` wrong answers
+    #: there. 0 = off.
+    near_top_db: float = 0.0
 
     def validate(self) -> None:
         if not 0 < self.min_contrast < self.max_contrast <= 1.0:
@@ -63,6 +75,8 @@ class UpDownSettings:
             raise ValueError("steps must be above 0 dB")
         if not 1 <= self.use_last <= self.reversals:
             raise ValueError("need 1 <= reversals used <= reversals")
+        if self.near_top_db < 0:
+            raise ValueError("near-the-top must be 0 dB (off) or more")
         if self.max_trials < 4 or self.wrong_at_max < 1:
             raise ValueError("allow at least 4 trials, and 1 or more wrong at the maximum")
 
@@ -114,7 +128,13 @@ class UpDownLocation(LocationThreshold):
         self._trials += 1
         self.history.append((round(level, 3), bool(seen)))
         at_max, at_min = level <= self.lo_db + 1e-9, level >= self.hi_db - 1e-9
-        if seen:
+        if seen and self.s.quick_descent and not any(
+                not ok for _, ok in self.history):
+            self._run_correct = 0           # quick descent: 1 right = one step fainter
+            if at_min:
+                self._floor_pairs += 1
+            self._move(+1)
+        elif seen:
             self._run_correct += 1
             if self._run_correct == 2:
                 self._run_correct = 0
@@ -132,7 +152,11 @@ class UpDownLocation(LocationThreshold):
         elif self._floor_pairs >= 2:
             self._stop = Termination.FLOOR_ALWAYS_SEEN
         elif len(self.reversal_levels) >= self.s.reversals:
-            self._stop = Termination.CONVERGED
+            db = self._threshold_db()
+            near_top = (self.s.near_top_db > 0 and db is not None
+                        and db - self.lo_db < self.s.near_top_db)
+            self._stop = (Termination.CEILING_NOT_SEEN if near_top
+                          else Termination.CONVERGED)
         elif self._trials >= self.s.max_trials:
             self._stop = Termination.BUDGET_EXHAUSTED
 
@@ -148,6 +172,10 @@ class UpDownLocation(LocationThreshold):
         if self._stop is None:
             return Result.unusable(Termination.NOT_FINISHED, n, "still running")
         if self._stop is Termination.CEILING_NOT_SEEN:
+            if self._wrong_at_max < self.s.wrong_at_max:
+                return Result.unusable(self._stop, n, "threshold less than "
+                                       f"{self.s.near_top_db:g} dB below the maximum "
+                                       "contrast")
             return Result.unusable(self._stop, n, f"{self._wrong_at_max} wrong at the "
                                    "maximum contrast")
         if self._stop is Termination.FLOOR_ALWAYS_SEEN:
