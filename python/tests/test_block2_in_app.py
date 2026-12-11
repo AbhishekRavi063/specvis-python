@@ -321,14 +321,17 @@ with tempfile.TemporaryDirectory() as tmp:
               if d.layout().itemAt(i, d.layout().ItemRole.LabelRole)]
     shown = [lab for i, lab in enumerate(labels)
              if d.layout().isRowVisible(i)]
-    require(shown == ["ID *", "Name", "Age", "Tested eye", "Correction worn"],
-            f"new patient asks ID, name, age, eye and the correction worn: {shown}")
+    require(shown == ["ID *", "Name", "Age", "Tested eye", "Correction worn",
+                      "Right eye power (optional)", "Left eye power (optional)"],
+            f"new patient asks ID, name, age, eye, the correction worn and (optional, "
+            f"11 Dec) each eye's power: {shown}")
     d.f_corr.setCurrentText("own glasses")
     d.f_age.setText("45")
     shown = [lab for i, lab in enumerate(labels) if d.layout().isRowVisible(i)]
-    require("Lens power used" in shown and "Right eye Rx" in shown
+    require("Lens power used" in shown and "Right eye power (optional)" in shown
             and "trial lens" in d.hint.text(),
-            "glasses: the lens and prescription rows appear; age 45 -> the +1.5 D hint")
+            "glasses: the lens row appears (eye powers always shown); age 45 -> the "
+            "+1.5 D hint")
     d.f_corr.setCurrentText("(not recorded)")
     d.f_id.setText("PT07")
     d.f_age.setText("54")
