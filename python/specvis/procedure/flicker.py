@@ -148,6 +148,13 @@ QUICK_REVERSALS, QUICK_USE_LAST, QUICK_NEAR_TOP_DB = 6, 4, 2.0
 #: stop the block and ask the operator (the lab PC's frames slow down after text).
 RATE_TOLERANCE_HZ = 1.0
 RATE_STOP_AFTER = 5
+
+#: Lab PC timing test, 11 Dec (Intel UHD 630, 240 Hz): with the flat-field ON every
+#: frequency played within ~0.1 Hz (median), even after text. With it OFF, after text,
+#: frames took 5.7 ms: 30 Hz played as ~22 Hz and 40 Hz as ~29 Hz. So Blocks 2/3 do not
+#: start on the real screen without a flat-field map.
+FLAT_FIELD_NEEDED = ("Blocks 2/3 need a flat-field map (Step 2). Without it the lab PC "
+                     "shows the flicker too slowly (11 Dec test: 30 Hz played as 22 Hz).")
 #: Forced choice: the answer typically comes this long after the patch ends (our
 #: estimate, to check on the first runs).
 TYPICAL_ANSWER_MS = 750.0
@@ -597,6 +604,8 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
     refresh = backend.refresh_hz
     if not refresh or math.isnan(refresh):
         raise SessionError("the display's refresh rate could not be measured")
+    if getattr(backend, "flicker_needs_flat_field", False) and backend._flat_field is None:
+        raise SessionError(FLAT_FIELD_NEEDED)
     rates = rate_table(settings, refresh)
     k_of = {r["requested_hz"]: r["frames_per_state"] for r in rates}
     total_frames = max(1, round(settings.train_ms / 1000.0 * refresh))

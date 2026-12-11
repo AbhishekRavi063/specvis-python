@@ -183,6 +183,30 @@ require(len(scr.screens) == 1 and counted and all(r["counts"] == 1 for r in coun
 out = run(Screen(slow_trains=10 ** 6), rate_tolerance_hz=0.0, ud_max_trials=12)
 require(out.counts["wrong_rate"] == 0, "rate_tolerance_hz = 0 turns the check off")
 
+print("3. no flat-field map on the real screen: Blocks 2/3 do not start")
+
+
+class RealScreen(Screen):
+    """Says what the PsychoPy backend says: flicker needs the flat-field (11 Dec lab test)."""
+    flicker_needs_flat_field = True
+
+
+from specvis.procedure.session import SessionError  # noqa: E402
+from specvis.stimulus.psychopy_backend import PsychoPyBackend  # noqa: E402
+
+require(getattr(PsychoPyBackend, "flicker_needs_flat_field", False) is True,
+        "the real (PsychoPy) backend asks for the flat-field")
+try:
+    run(RealScreen())
+    require(False, "without a map the run must refuse")
+except SessionError as e:
+    require("flat-field" in str(e) and "22 Hz" in str(e), "refused, and says why")
+scr = RealScreen()
+scr._flat_field = object()            # any map set: the check passes (run as normal)
+require(not run(scr).aborted, "with a map set it runs")
+require(not getattr(NullBackend, "flicker_needs_flat_field", False),
+        "the fake screen used by tests does not ask for it")
+
 print()
 print("ALL OK" if ok else "SOME CHECKS FAILED")
 sys.exit(0 if ok else 1)

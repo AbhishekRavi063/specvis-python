@@ -443,6 +443,13 @@ with tempfile.TemporaryDirectory() as tmp:
             "continuing someone else's run is refused")
     win.f_test.setCurrentText("Blocks 1 + 2")
     require(win.continue_choice is None, "changing the Test choice drops the continue")
+    win.flat_field_id = None
+    require(any("need a flat-field map" in x for x in win.problems()),
+            "Blocks 2/3 with no flat-field map: the test does not start (11 Dec lab timing)")
+    win.f_test.setCurrentText("Block 1")
+    require(not any("need a flat-field map" in x for x in win.problems()),
+            "Block 1 alone does not need it")
+    win.f_test.setCurrentText("Blocks 1 + 2")
 
     dlg = FlickerDialog(win, win.flicker, 239.96, "test", 52, "test", block1_sf=4.0)
     require("40 -> 39.993 Hz (3 frames)" in dlg.info.text() and "min" in dlg.info.text(),

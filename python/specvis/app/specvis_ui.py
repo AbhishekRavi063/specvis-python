@@ -2552,6 +2552,8 @@ class SpecvisWindow(QMainWindow):
                     b2.block2_settings(self.block2).validate()
             except (SessionError, TypeError, ValueError) as e:
                 out.append(f"Block 2 settings: {e}")
+            if self.block2_kind == "flicker" and self.current_flat_field() is None:
+                out.append(fl.FLAT_FIELD_NEEDED)
             if self.test in ("block3", "all") and self.block2_kind != "flicker":
                 out.append("Block 3 exists only with the flicker test: choose it in "
                            "Block 2 settings.")

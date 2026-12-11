@@ -163,6 +163,10 @@ class PsychoPyBackend(StimulusBackend):
                   f"{self._measured_refresh:.2f} Hz with it. The display cannot keep up.",
                   flush=True)
 
+    #: Blocks 2/3 refuse to run on this backend without a flat-field map: without it
+    #: (the clearBuffer=True path) flicker trains ran too slow on the lab PC (11 Dec).
+    flicker_needs_flat_field = True
+
     def _flat_field_on(self) -> bool:
         return getattr(self, "_background_stim", None) is not None
 
