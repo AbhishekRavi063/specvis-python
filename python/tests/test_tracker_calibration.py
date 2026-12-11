@@ -211,9 +211,9 @@ require(len(obs.result_screens) == 1 and len(per) == 5
 rings = [m for m in marks if m.label]
 dots = [m for m in marks if not m.label]
 require(len(rings) == 5 and len(dots) == 10
-        and {m.colour for m in dots} == {"lightgreen", "red"}
+        and {m.colour for m in dots} == {"deepskyblue", "red"}
         and all("R " in m.label and "L " in m.label for m in rings),
-        "5 target rings labelled 'R .. deg   L .. deg', a green (right) and red (left) dot each")
+        "5 target rings labelled 'R .. deg   L .. deg', a blue (right) and red (left) dot each")
 expect = math.degrees(math.atan(0.004 * 302.0 / 334.0))
 require(abs(cal["mean_offset_deg"]["right"] - expect) < 0.05
         and "Average offset" in text and "calibrate again" in text,
@@ -300,7 +300,8 @@ obs = Observer(healthy, random.Random(3), width_mm=302.0, dist_mm=334.0)
 obs.open(W, H, 0.5)
 run_perimetry(PerimetrySettings(participant_id="POS2", strategy=FULL_THRESHOLD,
                                 extent=H24_2_CENTRAL, screen_width_mm=302.0,
-                                viewing_distance_mm=334.0, fixation_monitoring=FIX_TRACKER),
+                                viewing_distance_mm=334.0, fixation_monitoring=FIX_TRACKER,
+                                head_target_eye_up_mm=0.0),   # geometry only (11 Dec)
               obs, rng=random.Random(3), show_instructions=True,
               fixation_monitor=Tracker(distance=334.0, area=(542.3, 305.0), corners=lab,
                                        eyes=(eye(-32.0), eye(32.0))))

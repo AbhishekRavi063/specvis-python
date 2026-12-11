@@ -1560,8 +1560,12 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
     def validation_marks(val: dict) -> List[Mark]:
         marks = []
         for p in val["points"]:
-            ok = p["accuracy_deg"] is not None and p["accuracy_deg"] <= \
-                settings.tracker_max_mean_error_deg
+            # Lab, 11 Dec: the centre has its own, stricter limit (1.0°); it was coloured
+            # by the 1.5° limit, so a green centre could still fail the check.
+            centre_pt = abs(p["x_deg"]) < 1e-6 and abs(p["y_deg"]) < 1e-6
+            lim = (settings.tracker_max_centre_error_deg if centre_pt
+                   else settings.tracker_max_mean_error_deg)
+            ok = p["accuracy_deg"] is not None and p["accuracy_deg"] <= lim
             label = "no data" if p["accuracy_deg"] is None else f"{p['accuracy_deg']:.2f}°"
             marks.append(Mark(to_px(p["x_deg"], p["y_deg"]), max(10.0, 0.4 * ppd_x), label,
                               "lightgreen" if ok else "orange"))
@@ -1598,8 +1602,10 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                                       else f"{r[f'{s}_offset_deg']:.2f}°")
                 for s in ("right", "left") if s in expected)
             marks.append(Mark(to_px(r["x_deg"], r["y_deg"]), max(10.0, 0.4 * ppd_x), label,
-                              "orange" if bad else "white"))
-            for s, colour in (("right", "lightgreen"), ("left", "red")):
+                              "orange" if bad else "lightgreen"))
+            # Lab, 11 Dec: rings green / orange as on the accuracy screen, for one eye
+            # and both; so the right eye's dot is blue (not Tobii's green).
+            for s, colour in (("right", "deepskyblue"), ("left", "red")):
                 if r[f"{s}_xy_deg"] is not None:
                     marks.append(Mark(to_px(*r[f"{s}_xy_deg"]), dot, "", colour))
         avg = "   ".join(f"{s} eye {means[s]:.2f}°" for s in ("right", "left")
@@ -1618,7 +1624,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         # Lab, 10 Dec: three short lines only, so the text stays above the top targets.
         return backend.show_screen(
             "Calibration result (" + ("tested eye only" if one_eye else "both eyes") + ")"
-            "   ·   green = right eye, red = left eye\n"
+            "   ·   ring green = good, orange = off   ·   dot: blue = right eye, red = left eye\n"
             f"Average offset: {avg}"
             + (f"   ·   {flagged} target(s) over {limit:g}°: calibrate again" if flagged else "")
             + "\n"
@@ -1627,7 +1633,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
 
     framed = (settings.correction or {}).get("worn") in FRAMED
 
-    def check_fixation_window() -> None:
+    def check_fixation_window() -> bool:
         """Lab, 10 Dec: show the operator the fixation window the tracker really gives.
         A dot starts on the +, moves out slowly to the right, up, left and down; the
         person follows it with the eye. Where the test's own rule (LiveFixation: gaze
@@ -1691,7 +1697,11 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 if d is None or gxy is None:
                     parts.append(f"{r_['direction'][0].upper()} -")
                     continue
-                marks.append(Mark(to_px(ux * d, uy * d), max(4.0, 0.12 * ppd_x), "", "grey"))
+                # Lab, 11 Dec: the dot's place orange when the fence is far off there
+                # (an eye movement under 1.5° already "off", or over 5.5° not caught).
+                far = d < 1.5 or d > 5.5
+                marks.append(Mark(to_px(ux * d, uy * d), max(4.0, 0.12 * ppd_x), "",
+                                  "orange" if far else "grey"))
                 ok = r_["gaze_deg"] <= tol + 1.0
                 marks.append(Mark(to_px(*gxy), max(6.0, 0.2 * ppd_x), f"{r_['gaze_deg']:.1f}°",
                                   "lightgreen" if ok else "orange"))
@@ -1701,19 +1711,30 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 sx = sum(a for a, _ in shifts) / len(shifts)
                 sy = sum(b for _, b in shifts) / len(shifts)
                 gaze_check["window_check"]["tracker_offset_deg"] = [round(sx, 2), round(sy, 2)]
-                off_txt = f"   ·   tracker offset {math.hypot(sx, sy):.1f}°"
+                off = math.hypot(sx, sy)
+                off_txt = f"   ·   tracker offset {off:.1f}°"
+                far_dots = sum(1 for r_ in results if r_["dot_deg"] is not None
+                               and (r_["dot_deg"] < 1.5 or r_["dot_deg"] > 5.5))
+                big = off > 2.0 or far_dots > 0
+                gaze_check["window_check"]["offset_warning"] = big
+                if big:
+                    off_txt += "   ·   TOO BIG: C = calibrate again"
             else:
                 off_txt = ""
             key = backend.show_screen(
                 f"Fixation window check ({tol:g}° circle)   ·   green = gaze when called off, "
                 "grey = the dot\n"
                 + "   ".join(parts) + off_txt + "\n"
-                f"{seen_key.upper()} = go on      R = check again      {abort_key.upper()} = stop",
-                marks=marks, keys=[seen_key, "r", abort_key])
+                f"{seen_key.upper()} = go on      R = check again      C = calibrate again      "
+                f"{abort_key.upper()} = stop",
+                marks=marks, keys=[seen_key, "r", "c", abort_key])
             if key == abort_key:
                 raise Aborted
+            if key == "c":
+                gaze_check["window_check"]["operator_choice"] = "calibrated again"
+                return True
             if key != "r":
-                return
+                return False
 
     def calibrate_and_validate() -> None:
         other = "LEFT" if settings.eye == "R" else "RIGHT"
@@ -3019,8 +3040,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             if monitor.calibration_supported and (settings.tracker_calibrate
                                                   or settings.tracker_validate):
                 calibrate_and_validate()
-                if settings.tracker_window_check:
-                    check_fixation_window()
+                while settings.tracker_window_check and check_fixation_window():
+                    calibrate_and_validate()          # C on the window check (11 Dec)
             else:
                 check_gaze_at_start()
         # Setup only (Block 2) without a blind-spot search: Block 1's instructions would

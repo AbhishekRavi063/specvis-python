@@ -56,3 +56,8 @@ papers/
 *.patch
 tracker_display_area*.json
 python/calibration/
+
+# Office files and lock files (reports stay local)
+*.doc
+*.pptx
+~$*

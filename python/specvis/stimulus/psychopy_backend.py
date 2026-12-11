@@ -490,6 +490,7 @@ class PsychoPyBackend(StimulusBackend):
             if pressed:
                 key, when = pressed[0]
                 return key, when * 1000.0
+            self._keep_focus()
             if limit is not None and clock.getTime() >= limit:
                 return None, None
             if on_frame is not None and on_frame() is True:
@@ -517,6 +518,31 @@ class PsychoPyBackend(StimulusBackend):
             self._mouse = event.Mouse(win=win, visible=False)
         x, y = self._mouse.getPos()
         return (x * self._scale + win.size[0] / 2.0, win.size[1] / 2.0 - y * self._scale)
+
+    def _keep_focus(self) -> None:
+        """Lab PC, 11 Dec 2026: on the head-position screen SPACE and ESC did nothing
+        (the eyes were still drawn live) and the PC had to be switched off: the test
+        window had lost the keyboard to another window. About twice a second, if the
+        test window is not the foreground window, bring it back (Windows only; best
+        effort). The ALT tap lets Windows hand over the foreground."""
+        import time
+        now = time.monotonic()
+        if now - getattr(self, "_focus_checked", 0.0) < 0.5:
+            return
+        self._focus_checked = now
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd = getattr(self._require_window().winHandle, "_hwnd", None)
+            if not hwnd or user32.GetForegroundWindow() == hwnd:
+                return
+            user32.keybd_event(0x12, 0, 0, 0)            # ALT down
+            user32.keybd_event(0x12, 0, 2, 0)            # ALT up
+            user32.ShowWindow(hwnd, 5)                   # SW_SHOW
+            user32.SetForegroundWindow(hwnd)
+            self._focus_regained = getattr(self, "_focus_regained", 0) + 1
+        except Exception:                                # noqa: BLE001 -- best effort
+            pass
 
     def show_status(self, text: str, marks: Sequence[Mark], ms: float,
                     keys: Sequence[str] = ("space",)) -> Optional[str]:
@@ -581,6 +607,7 @@ class PsychoPyBackend(StimulusBackend):
             pressed = event.getKeys(keyList=list(keys))
             if pressed:
                 return pressed[0]
+            self._keep_focus()
         return None
 
     def show_message(self, text: str, ms: float, fixation: Optional[Fixation] = None) -> None:
@@ -674,6 +701,7 @@ class PsychoPyBackend(StimulusBackend):
                 if keep and not self._flat_field_on():
                     win.clearBuffer()
                 return pressed[0]
+            self._keep_focus()
             if keep:
                 win.flip(clearBuffer=False)
             else:
