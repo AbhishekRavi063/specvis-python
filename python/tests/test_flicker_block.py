@@ -33,7 +33,8 @@ from specvis.stimulus.backend import NullBackend  # noqa: E402
 
 ok = True
 PRESETS = HERE / "presets"
-PRESET4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
+OLD_PRESETS = HERE / "tests" / "old_presets"   # presets 1-6, kept only for the tests (16 Dec)
+PRESET4 = json.loads((OLD_PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
 
 
 def require(condition, what: str) -> None:
@@ -100,7 +101,7 @@ class Person(NullBackend):
 def job_for(test, pid="TEST", flicker=None, block1_folder="", kind="flicker",
             continue_folder="") -> dict:
     d = dict(PRESET4["settings"], participant_id=pid, eye="R", blind_spot_map=False,
-             blind_spot_probe=False, pilot_mode=True, fixation_monitoring="none")
+             pilot_mode=True, fixation_monitoring="none")
     s = settings_to_dict(settings_from_dict(d))
     job = {"settings": s, "screen": 0, "fullscreen": True,
            "scale": dict(name="LAB_TEST", measurements=[0.5, 10, 40, 90, 160, 250]),

@@ -109,7 +109,8 @@ from .block2 import (ANSWER_KEYS, BLIND_SPOT, HORIZONTAL, NOT_SEEN, ORIENTATION_
                      THRESHOLD, VERTICAL, Block2Settings, Place, _pct, _write_csv,
                      load_block1, patch_differences, settings_from_block1)
 from .fixation import FIX_NONE, FixationMonitor, judge_patch, monitor_for
-from .perimetry import background_for, default_calibration, flat_field_info, run_perimetry
+from .perimetry import (background_for, default_calibration, eye_lost_text, flat_field_info,
+                        run_perimetry)
 from .session import Aborted, SessionError
 
 REVERSAL, ON_OFF = "reversal", "on/off"
@@ -213,6 +214,11 @@ class FlickerSettings(Block2Settings):
     zest_prior_sd_db: float = 7.0
     zest_first_at_max: int = 2
     zest_extra_near_top: int = 6
+    #: 16 Dec 2026 (Aflah): the person may fall asleep. When the eye tracker has not seen
+    #: the tested eye for this long -- between patches, during a patch, or while the
+    #: forced choice waits for an answer -- the block pauses (not stops) and tells the
+    #: operator. 0 = never. Only with an eye tracker. Same rule as Block 1's.
+    eye_lost_pause_s: float = 10.0
     zest_slope: float = 3.5
     zest_lapse: float = 0.03
     zest_blind_prob: float = 0.8
@@ -274,6 +280,8 @@ class FlickerSettings(Block2Settings):
             raise SessionError(f"flicker must be one of {list(FLICKERS)}")
         if self.method not in METHODS:
             raise SessionError(f"method must be one of {list(METHODS)}")
+        if self.eye_lost_pause_s < 0:
+            raise SessionError("the eye-lost pause must be 0 (off) or more seconds")
         if self.db_scale != DB_SCALE:
             raise SessionError(f"settings in {self.db_scale:g} x log10 dB, not today's "
                                f"{DB_SCALE:g} x log10")
@@ -661,9 +669,51 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             raise Aborted
         wait(settings.resume_delay_ms)
 
+    # 16 Dec 2026 (Aflah): asleep, or eyes closed. Time with the tracked eye not seen is
+    # counted in the waits asked for (the gap, the patch, slices of the answer wait), so
+    # a test without a screen runs at full speed; on the lab PC each wait is that long.
+    pause_after_ms = settings.eye_lost_pause_s * 1000.0
+    checking = watching and pause_after_ms > 0
+    lost = dict(ms=0.0)
+    ANSWER_SLICE_MS = 250.0
+
+    def eye_lost(ms: float, seen: Optional[bool] = None) -> bool:
+        """Add ``ms`` of time; the eye was seen in it if ``seen`` (else: seen now). After
+        eye_lost_pause_s without the eye, pause for the operator. True = it paused."""
+        if not checking:
+            return False
+        if seen is None:
+            seen = monitor.current() is not None
+        lost["ms"] = 0.0 if seen else lost["ms"] + ms
+        if lost["ms"] < pause_after_ms:
+            return False
+        counts["eye_lost_pauses"] = counts.get("eye_lost_pauses", 0) + 1
+        lost["ms"] = 0.0
+        screen_key(eye_lost_text(settings.eye_lost_pause_s, "space", abort_key))
+        return True
+
+    def answer_wait(keys: List[str]) -> Tuple[Optional[str], Optional[float], bool]:
+        """Forced choice: wait for an answer, with no time limit, but in slices so a
+        person who fell asleep pauses the block (key, ms from the wait's start, paused)."""
+        if not checking:
+            key, rt = backend.wait_for_key(keys, None, fixation=fixation)
+            return key, rt, False
+        waited, paused = 0.0, False
+        while True:
+            key, rt = backend.wait_for_key(keys, ANSWER_SLICE_MS, fixation=fixation,
+                                           clear_events=waited == 0.0)
+            if key is not None:
+                return key, waited + (rt or 0.0), paused
+            waited += ANSWER_SLICE_MS
+            if eye_lost(ANSWER_SLICE_MS):
+                paused = True
+
     def one(track: Optional[Track], catch_hz: float) -> dict:
         gap = rng.uniform(settings.iti_min_ms, settings.iti_max_ms)
         wait(gap)
+        paused = eye_lost(gap)
+        if paused:
+            wait(gap)                           # never a patch straight after SPACE
         catch = track is None
         hz = catch_hz if catch else track.requested_hz
         k = k_of[hz]
@@ -705,6 +755,9 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             timing["real_hz"] = (round(shown_hz(k, 1000.0 / med, settings.flicker), 2)
                                  if med and med > 0 else "")
             monitor.patch_shown(t_on, t_off)
+            if checking:
+                seen = any(g is not None for g in monitor.between(t_on, t_off))
+                paused = eye_lost(settings.train_ms, seen) or paused
         wrong_rate = (not catch and settings.rate_tolerance_hz > 0
                       and timing["real_hz"] != ""
                       and abs(timing["real_hz"] - shown_hz(k, refresh, settings.flicker))
@@ -716,8 +769,8 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             if on_time:
                 key, rt = on_time[0]
             else:
-                key, rt = backend.wait_for_key(answer_keys + [abort_key], None,
-                                               fixation=fixation)
+                key, rt, paused_now = answer_wait(answer_keys + [abort_key])
+                paused = paused or paused_now
                 if key == abort_key:
                     raise Aborted
                 if key is not None:
@@ -738,6 +791,8 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
         counts["catch" if catch else "trials"] += 1
         counts["dropped_frames"] += dropped
         notes = ["ANTICIPATION"] if anticipated else []
+        if paused:
+            notes.append("EYE_LOST_PAUSE")      # the block paused in this trial
         if forced and not answer and not catch:
             notes.append("NO_ANSWER")           # counted as a wrong guess
         row = dict(trial=len(rows) + 1, part=part, method=settings.method,
@@ -1186,6 +1241,9 @@ def results_text(outcome: FlickerOutcome) -> str:
               (f"WRONG FLICKER SPEED: {outcome.counts.get('wrong_rate', 0)} trains "
                "(screen too slow; see trials.csv note WRONG_RATE)"
                if outcome.counts.get("wrong_rate") else "Flicker speed: right in every train"),
+              (f"PAUSED {outcome.counts['eye_lost_pauses']} time(s): the eye was not seen "
+               f"for {outcome.settings.eye_lost_pause_s:g} s (asleep?)"
+               if outcome.counts.get("eye_lost_pauses") else "No pauses for a lost eye"),
               describe_flat_field(outcome.flat_field)]
     return "\n".join(lines)
 

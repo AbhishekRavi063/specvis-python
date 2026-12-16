@@ -73,6 +73,8 @@ pdir.mkdir(parents=True)
 PRESETS = root / "presets"
 shutil.copytree(store.PRESETS_DIR, PRESETS)
 shutil.copy(pathlib.Path(__file__).parent / "fixtures" / "0_macbook_practice.json", PRESETS)
+# 16 Dec: old preset 4 now lives in tests/old_presets; part 7 still checks it.
+shutil.copy(pathlib.Path(__file__).parent / "old_presets" / "4_lab_eye_tracker_24-2_30pts_57cm.json", PRESETS)
 win = SpecvisWindow(pdir, root / "output" / "participants.json", PRESETS,
                     pdir / "prior_table.csv", root / "calibration" / "scales.json")
 win.monitor_pixels = lambda: (3024, 1964)

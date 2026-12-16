@@ -98,32 +98,24 @@ everyone = [p.id for p in store.all_participants(people, sessions)]
 require(everyone == ["OLD01", "PILOT02"], f"old session's participant is listed: {everyone}")
 presets = store.list_presets(presets_dir)
 lab = [p for p in store.list_presets(store.PRESETS_DIR)]
-require(len(lab) == 7 and lab[4].settings == lab[3].settings and lab[4].test == "both"
-        and lab[6].settings == dict(lab[3].settings, viewing_distance_mm=600.0,
-                                    blind_spot_probe_db_below_max=[0.0])
-        and lab[6].test == "all" and lab[6].block2.get("kind") == "flicker"
-        and lab[5].settings == dict(lab[3].settings, spatial_frequency_cpd=2.0)
-        and all(p.test == "block1" for p in lab[:4]) and all(p.settings["extent"] == "24-2 central"
-                              and p.settings["viewing_distance_mm"] == 510.0
-                              and p.settings["strategy"] == "full_threshold" for p in lab[:2])
-        and [p.settings["fixation_monitoring"] for p in lab] == ["eye tracker", "blind spot",
-                                                                 "eye tracker", "eye tracker",
-                                                                 "eye tracker", "eye tracker",
-                                                                 "eye tracker"]
-        and lab[2].settings["extent"] == "5 deg grid"
-        and lab[2].settings["viewing_distance_mm"] == 600.0
-        and lab[3].settings["extent"] == "24-2 within 9"
-        and lab[3].settings["viewing_distance_mm"] == 570.0
-        and lab[3].settings["fixation_monitoring"] == "eye tracker"
-        and lab[3].settings["strategy"] == "full_threshold"
-        and lab[3].settings["dithering"] is True and all(
-            p.settings["spatial_frequency_cpd"] == 4.0 and p.settings["stimulus_ms"] == 200.0
-            and p.settings["diameter_degrees"] == 2.0 for p in (lab[3], lab[4], lab[6])),
-        f"seven app presets: the 42-point 24-2 at 51 cm (two), the 5-deg grid at 60 cm, "
-        f"the 30-point 24-2 at 57 cm, that one with Block 1 + Block 2, at 2 c/deg (trial), "
-        f"and at 60 cm with Blocks 1 + 2 + 3 (flicker): "
-        f"{[p.name for p in lab]}")
-require(len(presets) == 8 and presets[0].settings["viewing_distance_mm"] == 350.0,
+# 16 Dec (Aflah): only the study preset is left in the app; presets 1-6 moved to
+# tests/old_presets (used only by tests), and the blind-spot probe block is gone.
+old4 = store.list_presets(pathlib.Path(__file__).parent / "old_presets")[3]
+probe_keys = ("blind_spot_probe", "blind_spot_probe_db_below_max")
+require(len(lab) == 1 and lab[0].name.startswith("ReFreM study")
+        and lab[0].test == "all" and lab[0].block2.get("kind") == "flicker"
+        and not any(k in lab[0].settings for k in probe_keys)
+        and lab[0].settings == {k: v for k, v in dict(old4.settings, viewing_distance_mm=600.0).items()
+                                if k not in probe_keys}
+        and lab[0].settings["extent"] == "24-2 within 9"
+        and lab[0].settings["fixation_monitoring"] == "eye tracker"
+        and lab[0].settings["strategy"] == "full_threshold"
+        and lab[0].settings["dithering"] is True
+        and lab[0].settings["spatial_frequency_cpd"] == 4.0
+        and lab[0].settings["stimulus_ms"] == 200.0
+        and lab[0].settings["diameter_degrees"] == 2.0,
+        f"one app preset, the study's (old preset 4 at 60 cm, no probe): {[p.name for p in lab]}")
+require(len(presets) == 2 and presets[0].settings["viewing_distance_mm"] == 350.0,
         "the tests add their own laptop practice preset")
 
 print("2. the window")

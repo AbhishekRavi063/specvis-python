@@ -34,6 +34,7 @@ ok = True
 W, H = 1920, 1080
 WIDTH_MM, DIST_MM = 542.3, 600.0
 PRESETS = HERE / "presets"
+OLD_PRESETS = HERE / "tests" / "old_presets"   # presets 1-6, kept only for the tests (16 Dec)
 
 
 def require(condition, what: str) -> None:
@@ -118,8 +119,7 @@ def gabors_drawn():
         perimetry.render_brightness = real
 
 
-ALL_PARTS = dict(blind_spot_map=True, blind_spot_probe=True, blind_spot_probe_trials=2,
-                 blind_spot_probe_control_trials=1)
+ALL_PARTS = dict(blind_spot_map=True)          # the probe block was removed on 16 Dec
 
 print("A1. every patch is 2 deg, 45 deg, sigma d/6; 4 c/deg, but 2 c/deg for the blind-spot patches")
 with gabors_drawn() as drawn:
@@ -128,7 +128,8 @@ kinds = {r["kind"] for r in out.trial_rows}
 shapes = {(p.diameter_degrees, p.spatial_frequency_cpd, p.orientation_degrees,
            round(p.sigma_degrees, 6)) for p in drawn}
 require({"practice", "visibility_check", "blind_spot_search", "blind_spot_map"} <= kinds
-        and out.probe_rows, f"practice, visibility, search, map and probe all ran: {sorted(kinds)}")
+        and "blind_spot_probe" not in kinds,
+        f"practice, visibility, search and map all ran; no probe block: {sorted(kinds)}")
 require(shapes == {(2.0, 4.0, 45.0, round(2.0 / 6, 6)), (2.0, 2.0, 45.0, round(2.0 / 6, 6))},
         f"{len(drawn)} patches drawn, all 2 deg, 45 deg, sigma d/6, 4 or 2 c/deg: {shapes}")
 m = out.blind_spot_map
@@ -188,9 +189,9 @@ first_test = min(i for i, e in enumerate(person.events) if e == "patch"
 main_msgs = [e for e in person.events[first_test:] if e.startswith("message: ")]
 require(not main_msgs, "no feedback after the practice")
 require(PerimetrySettings().practice_trials == 8, "8 by default")
-presets = sorted(PRESETS.glob("[1-6]_*.json"))
+presets = sorted(OLD_PRESETS.glob("[1-6]_*.json")) + sorted(PRESETS.glob("*.json"))
 require(all(json.loads(f.read_text(encoding="utf-8"))["settings"]["practice_trials"] == 8 for f in presets),
-        "presets 1-6 set 8")
+        "old presets 1-6 and the study preset set 8")
 
 print("B2. the practice changes nothing in the test's results")
 a, _ = run(seed=5, practice_trials=8)
@@ -316,10 +317,10 @@ with tempfile.TemporaryDirectory() as d:
             "session.json, summary.csv and the map title name the stimulus")
 
 print("C2. presets 1-5 unchanged (4 c/deg); preset 6 only differs in frequency")
-p4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
-p6 = json.loads((PRESETS / "6_lab_eye_tracker_24-2_30pts_57cm_2cpd.json").read_text(encoding="utf-8"))
+p4 = json.loads((OLD_PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
+p6 = json.loads((OLD_PRESETS / "6_lab_eye_tracker_24-2_30pts_57cm_2cpd.json").read_text(encoding="utf-8"))
 require(all(settings_from_dict(json.loads(f.read_text(encoding="utf-8"))["settings"]).spatial_frequency_cpd
-            == 4.0 for f in sorted(PRESETS.glob("[1-5]_*.json"))), "presets 1-5: 4 c/deg")
+            == 4.0 for f in sorted(OLD_PRESETS.glob("[1-5]_*.json"))), "presets 1-5: 4 c/deg")
 diff = {k for k in set(p4["settings"]) | set(p6["settings"])
         if p4["settings"].get(k) != p6["settings"].get(k)}
 require(diff == {"spatial_frequency_cpd"} and p6["settings"]["spatial_frequency_cpd"] == 2.0

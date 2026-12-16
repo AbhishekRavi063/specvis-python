@@ -72,7 +72,7 @@ class Tracker(FixationMonitor):
         if self.eyes:
             return dict(left=self.eyes[0], right=self.eyes[1], distance_mm=self.distance,
                         **boxes)
-        return dict(left=(-32.0, 170.0, self.distance), right=(32.0, 170.0, self.distance),
+        return dict(left=(-32.0, 265.0, self.distance), right=(32.0, 265.0, self.distance),
                     distance_mm=self.distance, **boxes)
 
     def cal_enter(self, eye=None):
@@ -464,11 +464,50 @@ o = run_perimetry(PerimetrySettings(participant_id="POS3", strategy=FULL_THRESHO
                   fixation_monitor=Tracker(distance=334.0, area=(542.3, 305.0), corners=lab,
                                            eyes=(high, high_r)))
 text, marks = obs.statuses[0]
-require("too high" not in text and "Position good" in text and "left-right" in text
+require("too high" not in text and "Position good" in text and "middle height" in text
+        and "good within 2 cm" in text
         and o.gaze_check.get("head_position_accepted_off") is None
         and abs(o.gaze_check.get("eyes_above_screen_centre_mm", 0) - 100.0) < 1.0,
-        "26 Nov: eyes 10 cm above the screen centre but centred left-right -> good (height "
-        f"not judged), recorded: {o.gaze_check.get('eyes_above_screen_centre_mm')} mm above")
+        "eyes 10 cm above the screen centre (study 9.5 cm +- 2) -> good, recorded: "
+        f"{o.gaze_check.get('eyes_above_screen_centre_mm')} mm above")
+
+# 16 Dec (Aflah, Titta-style): the eye height is judged.
+level = (eye(-32.0), eye(32.0))                     # eyes level with the screen centre
+for pid, kw, want in (("LOW", {}, "too low by 9.5 cm: raise the chin rest"),
+                      ("LOWOFF", dict(head_check_height=False), None)):
+    obs = Observer(healthy, random.Random(3), width_mm=302.0, dist_mm=334.0)
+    obs.open(W, H, 0.5)
+    o = run_perimetry(PerimetrySettings(participant_id=pid, strategy=FULL_THRESHOLD,
+                                        extent=H24_2_CENTRAL, screen_width_mm=302.0,
+                                        viewing_distance_mm=334.0,
+                                        fixation_monitoring=FIX_TRACKER, **kw),
+                      obs, rng=random.Random(3), show_instructions=True,
+                      fixation_monitor=Tracker(distance=334.0, area=(542.3, 305.0),
+                                               corners=lab, eyes=level))
+    text, marks = obs.statuses[0]
+    if want:
+        require(want in text and "Position good" not in text
+                and all(m.colour == "orange" for m in marks if m.label)
+                and o.gaze_check.get("eye_height_accepted_off_by_mm") == -95.0,
+                "16 Dec: eyes 9.5 cm too low -> orange, 'raise the chin rest'; going on "
+                "anyway records eye_height_accepted_off_by_mm = -95")
+    else:
+        require("Position good" in text and "not judged" in text
+                and "eye_height_accepted_off_by_mm" not in o.gaze_check,
+                "head_check_height=False: the height shown only (as 26 Nov - 16 Dec)")
+obs = Observer(healthy, random.Random(3), width_mm=302.0, dist_mm=334.0)
+obs.open(W, H, 0.5)
+up = 95 + 40
+too_high = tuple([e[0], e[1] + up * math.cos(t20), e[2] + up * math.sin(t20)]
+                 for e in level)
+run_perimetry(PerimetrySettings(participant_id="HIGH", strategy=FULL_THRESHOLD,
+                                extent=H24_2_CENTRAL, screen_width_mm=302.0,
+                                viewing_distance_mm=334.0, fixation_monitoring=FIX_TRACKER),
+              obs, rng=random.Random(3), show_instructions=True,
+              fixation_monitor=Tracker(distance=334.0, area=(542.3, 305.0), corners=lab,
+                                       eyes=too_high))
+require("too high by 4.0 cm: lower the chin rest" in obs.statuses[0][0],
+        "eyes 4 cm above the study height -> 'lower the chin rest'")
 obs = Observer(healthy, random.Random(3), width_mm=302.0, dist_mm=334.0)
 obs.open(W, H, 0.5)
 o = run_perimetry(PerimetrySettings(participant_id="POS3V", strategy=FULL_THRESHOLD,
@@ -507,7 +546,7 @@ o = run_perimetry(PerimetrySettings(participant_id="EDGEY", strategy=FULL_THRESH
                                            boxes=((0.5, 0.95, 0.5), (0.5, 0.9, 0.5))))
 text, _ = obs.statuses[0]
 require("Position good" in text and "tracking may drop out" in text,
-        "eyes near the top of the tracker's view: still good (height not judged), with a note")
+        "eyes near the top of the tracker's view but at the study height: good, with a note")
 plane = screen_plane(lab)
 require(abs(distance_to_screen(eye(0.0), plane) - 510.0) < 0.5
         and abs(distance_to_screen(eye(0.0), None) - eye(0.0)[2]) < 1e-9

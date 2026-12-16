@@ -1,6 +1,6 @@
 """Each person's own blind spot (23 Nov): mapped once (search, 8 edges, an oval, its
 centre checked), saved per participant and eye, re-checked in later sessions; grid
-points left out from it; and the probe block (1-or-2, then 'saw anything?') at it."""
+points left out from it (the probe block was removed on 16 Dec)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from specvis.procedure.perimetry import (BLIND_SPOT_MAP, BLIND_SPOT_SEARCH,  # n
                                          BLIND_SPOT_VERIFY, SEARCH_CHECK, PerimetrySettings,
                                          SessionError, binomial_p_at_least,
                                          fit_blind_spot_oval, grid_points, in_oval,
-                                         probe_summary, results_text, settings_from_dict,
+                                         results_text, settings_from_dict,
                                          settings_to_dict, split_by_oval, write_outputs)
 from sim_observer import healthy, right_hemianopia, run  # noqa: E402
 
@@ -138,52 +138,27 @@ require("NOT mapped" in results_text(out), "the results screen says so")
 out, _ = mapped_run(13, (15.5, -1.5), eye="L", threshold=right_hemianopia)
 require(out.blind_spot_map["status"] == "mapped", "the other eye (blind spot on the seeing side) maps")
 
-print("7. the probe block")
-probe = dict(blind_spot_probe=True)
-out, obs = mapped_run(14, (16.0, -2.0), extra=probe)
-rows = out.probe_rows
-n_expected = 4 * (20 + 5)
-require(len(rows) == n_expected, f"{len(rows)} trials (4 contrasts x (20 + 5))")
-summ = probe_summary(rows)
-spot = [r for r in summ if r["location"] == "blind_spot"]
-ctrl = [r for r in summ if r["location"] == "control"]
-pooled = sum(r["correct"] for r in spot)
-require(abs(pooled / 80 - 0.5) < 0.15, f"no light gets in: {pooled}/80 right at the blind spot")
-require(all(r["pct_correct"] >= 80 for r in ctrl), "the mirror point is seen: the task works")
-require(all(r["x_deg"] == out.blind_spot_map["centre_xy"][0] for r in rows
-            if r["location"] == "blind_spot"), "at the mapped centre")
-require(all(r["x_deg"] == -out.blind_spot_map["centre_xy"][0] for r in rows
-            if r["location"] == "control"), "control at the mirror point")
-require({r["target_interval"] for r in rows} == {1, 2}, "the patch is in either flash")
-require(out.probe_status.startswith("done WITHOUT"), "without a tracker: said so")
-# Bright patches leak light -- only above the map's contrast (0.8 here; 0.99 by default
-# since 1 Dec), or the map itself would see it.
-scatter = (lambda c: 0.9 if c > 0.9 else 0.0)
-out, _ = mapped_run(15, (16.0, -2.0), extra=dict(probe, blind_spot_map_contrast=0.8),
-                    scatter=scatter)
-top = [r for r in probe_summary(out.probe_rows) if r["location"] == "blind_spot"]
-require(top[0]["db_below_max"] == 0 and top[0]["p_above_chance"] < 0.01
-        and top[-1]["p_above_chance"] > 0.01,
-        f"scattered light shows at the strongest only ({top[0]['correct']}/20 vs "
-        f"{top[-1]['correct']}/20)")
-try:
-    PerimetrySettings(blind_spot_probe=True).validate()
-    require(False, "a probe without the map is refused")
-except SessionError:
-    require(True, "a probe without the map is refused")
-out, _ = mapped_run(16, extra=probe, threshold=right_hemianopia)
-require(not out.probe_rows and out.probe_status.startswith("skipped"),
-        f"no map: no probe ({out.probe_status})")
+print("7. the probe block is gone (Aflah, 16 Dec)")
+old = settings_to_dict(PerimetrySettings(blind_spot_map=True))
+old.update(blind_spot_probe=True, blind_spot_probe_db_below_max=[0.0],
+           blind_spot_probe_trials=20)
+loaded = settings_from_dict(old)
+require(loaded.blind_spot_map and not hasattr(loaded, "blind_spot_probe"),
+        "an old settings file that turns the probe on still loads; the probe is ignored")
+out, _ = mapped_run(14, (16.0, -2.0))
+require(not any(r["kind"] == "blind_spot_probe" for r in out.trial_rows)
+        and not hasattr(out, "probe_rows") and "Probe" not in results_text(out),
+        "no probe trials, no probe results")
 
 print("8. saved files")
-out, _ = mapped_run(17, (18.0, -3.0), extra=probe)
+out, _ = mapped_run(17, (18.0, -3.0))
 with tempfile.TemporaryDirectory() as d:
     folder = write_outputs(out, pathlib.Path(d) / "s")
     meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     require(meta["blind_spot"]["map"]["status"] == "mapped", "session.json: the map")
-    require(len(meta["blind_spot_probe"]["summary"]) == 8, "session.json: the probe summary")
-    require((folder / "blind_spot_probe.csv").exists()
-            and (folder / "blind_spot_probe_summary.csv").exists(), "probe CSVs written")
+    require("blind_spot_probe" not in meta and not (folder / "blind_spot_probe.csv").exists()
+            and not (folder / "blind_spot_probe_summary.csv").exists(),
+            "no probe in session.json, no probe CSVs")
     require(maps._blind_spot_oval(meta) is not None and (folder / "contour_map.png").exists(),
             "the oval is drawn on the map")
 
@@ -201,11 +176,9 @@ with tempfile.TemporaryDirectory() as d:
             "per participant and per eye")
 
 print("9. settings files keep the new settings")
-s = PerimetrySettings(blind_spot_map=True, blind_spot_probe=True,
-                      blind_spot_probe_db_below_max=(0.0, 3.0))
+s = PerimetrySettings(blind_spot_map=True, blind_spot_map_every_session=True)
 back = settings_from_dict(json.loads(json.dumps(settings_to_dict(s))))
-require(back.blind_spot_map and back.blind_spot_probe
-        and back.blind_spot_probe_db_below_max == (0.0, 3.0), "round trip")
+require(back.blind_spot_map and back.blind_spot_map_every_session, "round trip")
 presets = pathlib.Path(__file__).resolve().parents[1] / "presets"
 for f in sorted(presets.glob("*.json")):
     st = json.loads(f.read_text(encoding="utf-8"))["settings"]

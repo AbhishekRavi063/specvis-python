@@ -114,8 +114,8 @@ require((no_map.blind_spot_map.get("centre_test") or {}).get("status", "").start
         and not any(r["kind"] == BLIND_SPOT_CENTRE for r in no_map.trial_rows),
         "no mapped blind spot: not tested, and says so")
 
-print("5. presets 4-7 have both on")
-for f in sorted(PRESETS.glob("[4567]_*.json")):
+print("5. the study preset (and old presets 4-6) have both on")
+for f in sorted(PRESETS.glob("*.json")) + sorted((pathlib.Path(__file__).parent / "old_presets").glob("[456]_*.json")):
     p = json.loads(f.read_text(encoding="utf-8"))
     s = p.get("settings", p)
     require(s.get("blind_spot_map_every_session") is True and s.get("blind_spot_centre_threshold") is True,

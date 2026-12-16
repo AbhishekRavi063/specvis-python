@@ -85,8 +85,7 @@ print("3. saved Block 1 settings from before 8 Dec are converted, not misread")
 new = settings_to_dict(PerimetrySettings())
 require(new.get("db_scale") == 10.0, "new settings are tagged db_scale 10")
 back = settings_from_dict(new)
-require((back.ft_coarse_step_db, back.ft_fine_step_db, back.ft_retest_db) == (4.0, 2.0, 4.0)
-        and back.blind_spot_probe_db_below_max == (0.0, 3.0, 6.0, 9.0),
+require((back.ft_coarse_step_db, back.ft_fine_step_db, back.ft_retest_db) == (4.0, 2.0, 4.0),
         "new settings round trip unchanged")
 old_dict = {k: v for k, v in new.items() if k != "db_scale"}
 old_dict.update(ft_coarse_step_db=8.0, ft_fine_step_db=4.0, ft_retest_db=8.0,
@@ -94,8 +93,8 @@ old_dict.update(ft_coarse_step_db=8.0, ft_fine_step_db=4.0, ft_retest_db=8.0,
 conv = settings_from_dict(old_dict)
 require((conv.ft_coarse_step_db, conv.ft_fine_step_db, conv.ft_retest_db) == (4.0, 2.0, 4.0),
         "old 8-4 (retest 8), no db_scale -> 4-2 (retest 4)")
-require(conv.blind_spot_probe_db_below_max == (0.0, 3.0, 6.0, 9.0),
-        "old blind-spot probe 0/6/12/18 dB below max -> 0/3/6/9")
+require(not hasattr(conv, "blind_spot_probe_db_below_max"),
+        "an old file's blind-spot probe contrasts load and are ignored (probe removed 16 Dec)")
 require(settings_from_dict(dict(old_dict, db_scale=20.0)).ft_coarse_step_db == 4.0,
         "db_scale 20 written out is converted too")
 require(settings_from_dict({}).ft_coarse_step_db == 4.0, "an empty dict keeps the defaults")

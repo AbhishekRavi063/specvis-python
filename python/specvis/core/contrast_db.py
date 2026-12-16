@@ -50,6 +50,7 @@ def db_to_log10(db: float) -> float:
 
 #: Block 1 settings that hold dB values (perimetry.PerimetrySettings).
 DB_SETTINGS = ("ft_coarse_step_db", "ft_fine_step_db", "ft_retest_db",
+               # removed 16 Dec (probe block gone); still halved in old files, then ignored
                "blind_spot_probe_db_below_max")
 
 

@@ -30,7 +30,8 @@ from specvis.stimulus.backend import NullBackend  # noqa: E402
 
 ok = True
 PRESETS = HERE / "presets"
-PRESET4 = json.loads((PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
+OLD_PRESETS = HERE / "tests" / "old_presets"   # presets 1-6, kept only for the tests (16 Dec)
+PRESET4 = json.loads((OLD_PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json").read_text(encoding="utf-8"))
 
 
 def require(condition, what: str) -> None:
@@ -154,7 +155,7 @@ def lab_map() -> dict:
 def job_for(test, pid="TEST", eye="R", tracker=True, block2=None, block1_folder="",
             flat=False) -> dict:
     d = dict(PRESET4["settings"], participant_id=pid, eye=eye, blind_spot_map=False,
-             blind_spot_probe=False, pilot_mode=True)
+             pilot_mode=True)
     if not tracker:
         d["fixation_monitoring"] = "none"
     s = settings_to_dict(settings_from_dict(d))
@@ -393,7 +394,7 @@ with tempfile.TemporaryDirectory() as tmp:
             and abs(win.block2["spatial_frequency_cpd"] - 2.0) < 1e-9
             and win.f_test.currentText() == "Blocks 1 + 2",
             "a preset round-trips the Test choice and the Block 2 settings")
-    old4 = store.load_settings_file(PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json")
+    old4 = store.load_settings_file(OLD_PRESETS / "4_lab_eye_tracker_24-2_30pts_57cm.json")
     win._apply_test(old4)
     require(win.test == "block1" and win.block2 == b2.app_defaults(),
             "an old preset loads as Block 1 only, Block 2 defaults")
