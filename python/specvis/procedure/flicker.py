@@ -39,6 +39,12 @@ always needed for a step (no quick 1-right descent). The quick stop rule stays (
 reversals, mean of the last 4; within 2 dB of the strongest = not seen): Aflah's message
 gave no stop rule.
 
+**Aflah, 17 Dec 2026**: stop after 2 reversals (threshold = mean of the two), and start
+each staircase at the spot's Block 1 threshold (spots Block 1 did not see: at the
+strongest contrast). Simulated (lab, 17 Dec, 2.1 s/trial): Block 2 ~16 min, Block 3 ~23
+min, 77 % of thresholds within 3 dB of the true value; ~14 of 88 visible spot x
+frequency wrongly "not seen" (from the strongest: ~7).
+
 **Wrong flicker speed (11 Dec)**: every train's real rate is computed from its own frame
 times. A train more than 1 Hz (or 5 %, whichever is smaller; 16 Dec) off does not count (note WRONG_RATE) and its staircase is
 not moved, so it is shown again later; 5 in a row stop the block and ask the operator
@@ -146,12 +152,12 @@ TYPICAL_PRESENTATIONS_ZEST = 12
 #: ones (simulated people, 7 Dec); 32 keeps the estimate on the safe side.
 TYPICAL_PRESENTATIONS_UPDOWN = 32
 #: The quick 2-down-1-up (default since 11 Dec): ~26 at seen spots, ~11 at blind ones.
-TYPICAL_PRESENTATIONS_QUICK = 26
+TYPICAL_PRESENTATIONS_QUICK = 8      # 17 Dec: 2 reversals, from Block 1 (was 26)
 #: The quick 2-down-1-up (user, 11 Dec: "as little time as possible"). Simulated people
 #: (2400 seen spots, 750 blind; slope 3.5, lapse 3 %): the 7 Dec rule needs ~38 answers
 #: per seen spot (+-1.9 dB, blind spots found 95 %); the quick one ~26 (-32 %; +-2.4 dB,
 #: +0.5 dB bias, blind spots found ~90 %). Our suggestion; Aflah to confirm.
-QUICK_REVERSALS, QUICK_USE_LAST, QUICK_NEAR_TOP_DB = 6, 4, 2.0
+QUICK_REVERSALS, QUICK_USE_LAST, QUICK_NEAR_TOP_DB = 2, 2, 2.0   # Aflah 17 Dec (was 6, 4)
 #: Blink repeats per staircase (as Block 1's MAX_BLINK_REPEATS): then a wrong answer stands,
 #: so a spot that is never seen still ends.
 BLINK_REPEATS_PER_TRACK = 3
@@ -281,7 +287,7 @@ class FlickerSettings(Block2Settings):
     ud_use_last: int = 6
     ud_max_trials: int = 60
     ud_wrong_at_max: int = 3
-    ud_start_at_max: bool = True
+    ud_start_at_max: bool = False      # Aflah 17 Dec: start at the Block 1 threshold
     #: Quick 2-down-1-up (default since 11 Dec, to save time; see QUICK_REVERSALS):
     #: one right answer per step on the way down until the first wrong one, stop after
     #: 6 reversals (mean of the last 4), and a threshold within 2 dB of the strongest

@@ -143,8 +143,8 @@ require(d.method == fl.UPDOWN_FC and d.must_answer and d.catch_used == 0.0
         "mean of last 6 (the 7 Dec rule, quick off); no catch trials; 8 practice")
 require(d.quick, "the quick 2-down-1-up is the default (11 Dec; test_block2_and_3_quick)")
 # the step mechanics, with the 7-16 Dec steps (2 then 1 dB):
-u = dataclasses.replace(d, quick=False, ud_coarse_db=2.0,
-                        ud_fine_db=1.0).new_location(0.05, top=0.9, floor=0.002)
+u = dataclasses.replace(d, quick=False, ud_coarse_db=2.0, ud_fine_db=1.0,
+                        ud_start_at_max=True).new_location(0.05, top=0.9, floor=0.002)
 require(abs(u.next_level() - 0.9) < 1e-6, "2-down-1-up starts at the strongest contrast")
 db0 = fl.to_db(u.next_level())
 u.record(True)
@@ -159,7 +159,7 @@ require(abs(fl.to_db(u.next_level()) - (db0 + 1)) < 1e-9 and u.reversal_levels,
         "Block 1's 4-2)")
 u.record(True); u.record(True)
 require(abs(fl.to_db(u.next_level()) - (db0 + 2)) < 1e-9, "after the first reversal: 1 dB")
-blind = d.new_location(0.05, top=0.9, floor=0.002)
+blind = dataclasses.replace(d, ud_start_at_max=True).new_location(0.05, top=0.9, floor=0.002)
 for _ in range(3):
     blind.record(False)
 require(blind.finished() and blind.result().termination.value == "ceiling_not_seen",
@@ -301,7 +301,8 @@ with tempfile.TemporaryDirectory() as tmp:
         left = [r for r in summ if float(r["x_deg"]) < -0.5]
         right = [r for r in summ if float(r["x_deg"]) > 0.5 and r["kind"] != "blind spot"]
         blind_ok = sum(r["category"] == "blind" for r in left)
-        require(code == 0 and blind_ok >= 0.75 * len(left),
+        # 17 Dec (Aflah): 2 reversals from the Block 1 threshold find fewer (~55 %, was 75 %+)
+        require(code == 0 and blind_ok >= 0.5 * len(left),
                 f"lucky guesses do not fake seeing: {blind_ok}/{len(left)} blind spots "
                 "'not seen at max'")
         require(statistics.fmean(int(r["trials"]) for r in left) <= most,

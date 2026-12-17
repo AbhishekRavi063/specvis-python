@@ -1277,7 +1277,7 @@ class FlickerDialog(QDialog):
         self.start_b1.setChecked(bool(v["start_from_block1"]))
         self.again = QCheckBox("Repeat trials with an eye movement")
         self.again.setChecked(bool(v["repeat_broken"]))
-        self.quick = QCheckBox("2-down-1-up QUICK (about a third shorter; 11 Dec). Off = the "
+        self.quick = QCheckBox("2-down-1-up QUICK (2 reversals; Aflah 17 Dec). Off = the "
                                "7 Dec rule (8 reversals)")
         self.quick.setChecked(bool(v["quick"]))
         self.task = _label("", "small")
@@ -1366,8 +1366,8 @@ class FlickerDialog(QDialog):
         self.task.setText(
             forced + "2-down-1-up (Aflah, 16 Dec): 2 right in a row -> 4 dB fainter, 1 wrong "
             "-> 4 dB stronger, 2 dB after the first reversal (as Block 1's 4-2; "
-            "dB = 10 log10(1/C)); from the strongest contrast; "
-            + ("QUICK: 6 reversals, threshold = mean of the last 4; within 2 dB of "
+            "dB = 10 log10(1/C)); from the spot's Block 1 threshold; "
+            + ("QUICK: 2 reversals, threshold = mean of the two; within 2 dB of "
                "the strongest = not seen." if self.quick.isChecked() else
                "8 reversals, threshold = mean of the last 6.")
             if method == fl.UPDOWN_FC else

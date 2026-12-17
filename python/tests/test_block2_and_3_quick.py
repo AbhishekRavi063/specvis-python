@@ -33,15 +33,16 @@ def require(condition, what: str) -> None:
 print("1. the quick 2-down-1-up")
 d0 = fl.FlickerSettings()
 s16 = d0.updown(top=0.9, floor=0.002)
-require((d0.ud_coarse_db, d0.ud_fine_db, s16.quick_descent, s16.reversals, s16.use_last)
-        == (4.0, 2.0, False, 6, 4),
-        "Aflah 16 Dec default: 4 then 2 dB, always 2 right for a step, 6 reversals (last 4)")
-# the quick rule's own mechanics (11-16 Dec: 2 then 1 dB, 1-right descent):
-d = dataclasses.replace(d0, ud_coarse_db=2.0, ud_fine_db=1.0, ud_quick_descent=True)
+require((d0.ud_coarse_db, d0.ud_fine_db, s16.quick_descent, s16.reversals, s16.use_last,
+         d0.ud_start_at_max) == (4.0, 2.0, False, 2, 2, False),
+        "Aflah 16-17 Dec default: 4 then 2 dB, always 2 right, 2 reversals, from Block 1")
+# the quick rule's own mechanics (11-16 Dec: 2 then 1 dB, 1-right descent, from the top):
+d = dataclasses.replace(d0, ud_coarse_db=2.0, ud_fine_db=1.0, ud_quick_descent=True,
+                        ud_start_at_max=True)
 require(d.quick and d.method == fl.UPDOWN_FC, "quick is the default for 2-down-1-up")
 s = d.updown(top=0.9, floor=0.002)
-require((s.reversals, s.use_last, s.quick_descent, s.near_top_db) == (6, 4, True, 2.0),
-        "quick: 6 reversals, mean of the last 4, quick descent, 2 dB near the top")
+require((s.reversals, s.use_last, s.quick_descent, s.near_top_db) == (2, 2, True, 2.0),
+        "quick: 2 reversals (Aflah 17 Dec), mean of both, quick descent, 2 dB near the top")
 s0 = dataclasses.replace(d, quick=False).updown(top=0.9, floor=0.002)
 require((s0.reversals, s0.use_last, s0.quick_descent, s0.near_top_db) == (8, 6, False, 0.0),
         "quick off = the 7 Dec rule exactly (8 reversals, last 6, nothing else)")
@@ -111,7 +112,8 @@ q_n, q_blind = simulate(True)
 f_n, f_blind = simulate(False)
 require(q_n < 0.8 * f_n,
         f"simulated people: quick ~{q_n:.0f} answers per seen spot vs {f_n:.0f} (7 Dec)")
-require(q_blind >= 80.0, f"blind spots still found as 'not seen' {q_blind:.0f} % "
+require(q_blind >= 65.0, f"blind spots still found as 'not seen' {q_blind:.0f} % (2 reversals, "
+        "Aflah 17 Dec: fewer than with 6) "
         f"(7 Dec rule {f_blind:.0f} %)")
 est_q = fl.estimate(d, 32)["minutes"]
 est_f = fl.estimate(dataclasses.replace(d, quick=False), 32)["minutes"]
