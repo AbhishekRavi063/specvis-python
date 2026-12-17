@@ -31,7 +31,13 @@ def require(condition, what: str) -> None:
 
 # ---------------------------------------------------------------- 1. the quick rule
 print("1. the quick 2-down-1-up")
-d = fl.FlickerSettings()
+d0 = fl.FlickerSettings()
+s16 = d0.updown(top=0.9, floor=0.002)
+require((d0.ud_coarse_db, d0.ud_fine_db, s16.quick_descent, s16.reversals, s16.use_last)
+        == (4.0, 2.0, False, 6, 4),
+        "Aflah 16 Dec default: 4 then 2 dB, always 2 right for a step, 6 reversals (last 4)")
+# the quick rule's own mechanics (11-16 Dec: 2 then 1 dB, 1-right descent):
+d = dataclasses.replace(d0, ud_coarse_db=2.0, ud_fine_db=1.0, ud_quick_descent=True)
 require(d.quick and d.method == fl.UPDOWN_FC, "quick is the default for 2-down-1-up")
 s = d.updown(top=0.9, floor=0.002)
 require((s.reversals, s.use_last, s.quick_descent, s.near_top_db) == (6, 4, True, 2.0),
@@ -143,8 +149,9 @@ class Screen(NullBackend):
 
 
 def run(screen, **kw):
+    kw = dict(dict(frequencies=(30.0,)), **kw)
     s = dataclasses.replace(fl.FlickerSettings(), setup=False, fixation_monitoring="none",
-                            practice_trials=0, practice_pass=0, frequencies=(30.0,), break_every=0, **kw)
+                            practice_trials=0, practice_pass=0, break_every=0, **kw)
     screen.open(1920, 1080, 0.5)
     return fl.run_flicker(s, screen, rng=random.Random(2), show_instructions=False)
 
@@ -206,6 +213,19 @@ scr._flat_field = object()            # any map set: the check passes (run as no
 require(not run(scr).aborted, "with a map set it runs")
 require(not getattr(NullBackend, "flicker_needs_flat_field", False),
         "the fake screen used by tests does not ask for it")
+
+print("16 Dec: the limit is 1 Hz or 5 %, whichever is smaller (6 Hz: +-0.3 Hz)")
+d = fl.FlickerSettings()
+require(abs(d.rate_limit_hz(6.0) - 0.3) < 1e-9 and abs(d.rate_limit_hz(10.0) - 0.5) < 1e-9
+        and d.rate_limit_hz(30.0) == 1.0 and d.rate_limit_hz(40.0) == 1.0,
+        "6 Hz 0.3, 10 Hz 0.5, 30/40 Hz 1 Hz")
+# 4.47 ms frames: a 6 Hz train plays at ~5.6 Hz (0.4 Hz off: inside 1 Hz, outside 5 %)
+out = run(Screen(slow_ms=4.47, slow_trains=3), frequencies=(6.0,), ud_max_trials=12)
+require(out.counts["wrong_rate"] == 3, f"three 5.6 Hz trains at 6 Hz repeated "
+        f"({out.counts['wrong_rate']})")
+out = run(Screen(slow_ms=4.47, slow_trains=3), frequencies=(6.0,), ud_max_trials=12,
+          rate_tolerance_pct=0.0)
+require(out.counts["wrong_rate"] == 0, "rate_tolerance_pct 0 = the old 1 Hz limit: they count")
 
 print()
 print("ALL OK" if ok else "SOME CHECKS FAILED")

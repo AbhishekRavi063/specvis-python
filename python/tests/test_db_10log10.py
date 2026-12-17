@@ -191,9 +191,11 @@ print("7. flicker Blocks 2-3: the same patches as before 8 Dec, numbers halved")
 from specvis.procedure import flicker as fl  # noqa: E402
 
 fd = fl.FlickerSettings()
-require((fd.ud_coarse_db, fd.ud_fine_db) == (2.0, 1.0) and fd.db_scale == 10.0,
-        "2-down-1-up steps 2 then 1 dB (Aflah's '4 then 2' in the old 20 log10)")
-u = dataclasses.replace(fd, quick=False).new_location(0.05, top=0.9, floor=0.002)  # 7 Dec rule
+require((fd.ud_coarse_db, fd.ud_fine_db) == (4.0, 2.0) and fd.db_scale == 10.0,
+        "2-down-1-up steps 4 then 2 dB in today's 10 log10, as Block 1 (Aflah, 16 Dec)")
+# the 7 Dec-16 Dec steps (2 then 1 dB) = the old 20 log10 "4 then 2":
+u = dataclasses.replace(fd, quick=False, ud_coarse_db=2.0,
+                        ud_fine_db=1.0).new_location(0.05, top=0.9, floor=0.002)
 lv = [u.next_level()]
 for a in (True, True, False, True, True):
     u.record(a)

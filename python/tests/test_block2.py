@@ -84,7 +84,7 @@ class Person(NullBackend):
         self.shown.append((len(polarities), frames_per_reversal, total_frames))
         b = polarities[0].brightness
         horizontal = np.abs(np.diff(b, axis=0)).mean() > np.abs(np.diff(b, axis=1)).mean()
-        self.current = (polarities[0].centre_px, "left" if horizontal else "right")
+        self.current = (polarities[0].centre_px, "left" if horizontal else "up")
         report = super().present_train(polarities, frames_per_reversal, total_frames,
                                        fixation, response_keys)
         if self.train_keys:
@@ -303,7 +303,7 @@ with tempfile.TemporaryDirectory() as tmp:
     t7.open(1920, 1080, 0.5)
     # trial 1: two presses during the patch (800 and 1500 ms); trial 2: a press at 100 ms
     # (carried over / anticipated) and nothing else from the patch
-    t7.train_keys = [[("left", 800.0), ("right", 1500.0)], [("right", 100.0)]]
+    t7.train_keys = [[("left", 800.0), ("up", 1500.0)], [("up", 100.0)]]
     s7 = Block2Settings(block1_folder=str(b1), catch_fraction=0.0, phases=((STATIC,),))
     o7 = run_block2(s7, t7, rng=random.Random(4))
     r1, r2 = o7.rows[0], o7.rows[1]

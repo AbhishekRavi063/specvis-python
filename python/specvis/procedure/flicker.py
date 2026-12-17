@@ -32,8 +32,15 @@ people: ~26 answers per seen spot instead of ~38 (+-2.4 dB instead of +-1.9; bli
 found ~90 % instead of ~93-95 %). ``quick=False`` = the 7 Dec rule. Our suggestion; Aflah
 to confirm.
 
+**Aflah, 16 Dec 2026 (default since then)**: Block 2/3 = "4-2 dB 2 up 1 down": two right
+in a row -> 4 dB fainter, one wrong -> 4 dB stronger, 2 dB after the first reversal -- the
+same dB and steps as Block 1's 4-2 (contrast x2.512 then x1.585). Two right answers are
+always needed for a step (no quick 1-right descent). The quick stop rule stays (6
+reversals, mean of the last 4; within 2 dB of the strongest = not seen): Aflah's message
+gave no stop rule.
+
 **Wrong flicker speed (11 Dec)**: every train's real rate is computed from its own frame
-times. A train more than 1 Hz off does not count (note WRONG_RATE) and its staircase is
+times. A train more than 1 Hz (or 5 %, whichever is smaller; 16 Dec) off does not count (note WRONG_RATE) and its staircase is
 not moved, so it is shown again later; 5 in a row stop the block and ask the operator
 (ESC = stop, SPACE = count them anyway, WRONG_RATE_COUNTED). The lab PC's frames slow
 down after on-screen text (30 Hz ran at ~22 Hz), so this keeps such trials out of the
@@ -41,7 +48,7 @@ thresholds. The times are the software's own report, not a photodiode.
 
 **Forced choice with ZEST** (Aflah, 6 Dec: "forced choice ... response
 window until they respond"; "go with ZEST"). The stripes are horizontal or vertical; the
-person must ALWAYS answer, LEFT arrow = horizontal, RIGHT arrow = vertical, guessing if
+person must ALWAYS answer, LEFT arrow = horizontal, UP arrow = vertical, guessing if
 they saw nothing, and the next trial waits for the answer (no time limit). A guess is right
 half the time, so a 4-2 staircase cannot be used ("right = seen" would let lucky guesses
 walk it down). Each spot x frequency runs a **ZEST** search instead (King-Smith et al.
@@ -108,7 +115,8 @@ from ..threshold.zest import ZestLocationThreshold, ZestSettings
 from .block2 import (ANSWER_KEYS, BLIND_SPOT, HORIZONTAL, NOT_SEEN, ORIENTATION_DEG,
                      THRESHOLD, VERTICAL, Block2Settings, Place, _pct, _write_csv,
                      load_block1, patch_differences, settings_from_block1)
-from .fixation import FIX_NONE, FixationMonitor, judge_patch, monitor_for
+from .fixation import (FIX_NONE, FixationMonitor, LiveFixation, gaze_offset_now, judge_patch,
+                       monitor_for)
 from .perimetry import (background_for, default_calibration, eye_lost_text, flat_field_info,
                         run_perimetry)
 from .session import Aborted, SessionError
@@ -144,10 +152,17 @@ TYPICAL_PRESENTATIONS_QUICK = 26
 #: per seen spot (+-1.9 dB, blind spots found 95 %); the quick one ~26 (-32 %; +-2.4 dB,
 #: +0.5 dB bias, blind spots found ~90 %). Our suggestion; Aflah to confirm.
 QUICK_REVERSALS, QUICK_USE_LAST, QUICK_NEAR_TOP_DB = 6, 4, 2.0
+#: Blink repeats per staircase (as Block 1's MAX_BLINK_REPEATS): then a wrong answer stands,
+#: so a spot that is never seen still ends.
+BLINK_REPEATS_PER_TRACK = 3
 #: Wrong flicker speed (11 Dec): a train whose real rate (from its own frame times) is
 #: off by more than this does not count and is shown again later; this many in a row
 #: stop the block and ask the operator (the lab PC's frames slow down after text).
 RATE_TOLERANCE_HZ = 1.0
+#: 16 Dec 2026 (lab): ... and at most this % of the frequency, whichever is smaller. 1 Hz
+#: alone is 17 % at 6 Hz (a 6 Hz train measured 5.3-5.4 Hz on the lab PC still counted);
+#: 5 % makes it 6 Hz +-0.3, 10 Hz +-0.5, 20-40 Hz +-1 as before.
+RATE_TOLERANCE_PCT = 5.0
 RATE_STOP_AFTER = 5
 
 #: Lab PC timing test, 11 Dec (Intel UHD 630, 240 Hz): with the flat-field ON every
@@ -219,6 +234,29 @@ class FlickerSettings(Block2Settings):
     #: forced choice waits for an answer -- the block pauses (not stops) and tells the
     #: operator. 0 = never. Only with an eye tracker. Same rule as Block 1's.
     eye_lost_pause_s: float = 10.0
+    #: 16 Dec 2026 (lab): the + as in Block 1. With an eye tracker it turns red while the
+    #: eye is off it, and the next patch waits until the eye has been back on the + for
+    #: fixation_hold_ms; after eye_lost_pause_s off the + (eye seen) the block pauses for
+    #: the operator. The answer wait shows red too. Off = the + stays white.
+    fixation_feedback: bool = True
+    fixation_hold_ms: float = 200.0
+    fixation_dropout_ms: float = 100.0
+    fixation_colour: str = "white"
+    fixation_off_colour: str = "red"
+    #: 16 Dec 2026 (lab): after each patch the + turns this colour = "answer now", with no
+    #: text to read (reading moved the eye off the +). "" = no cue.
+    answer_cue_colour: str = "green"
+    #: 16 Dec 2026 (lab, as Block 1's blink_min_ms): a gap in the tracked eye of at least
+    #: this long during a patch that was answered WRONG = the patch may have fallen in a
+    #: blink: the trial is not counted and is shown again later (at most
+    #: BLINK_REPEATS_PER_TRACK times per spot and frequency; then a wrong answer stands).
+    #: A right answer always counts. 0 = off. Eye tracker only.
+    blink_min_ms: float = 100.0
+    #: 16 Dec 2026 (lab, as Block 1's, 10 Dec): after a break -- the pause between Block 1
+    #: and 2 (or 2 and 3) and each short break -- 1 s at the +; when the gaze is more than
+    #: this far from it, or the eye is not tracked, the operator is told (the head may have
+    #: moved): SPACE = go on, R = check again, C = calibrate again. 0 = no check.
+    break_gaze_check_deg: float = 1.5
     zest_slope: float = 3.5
     zest_lapse: float = 0.03
     zest_blind_prob: float = 0.8
@@ -237,8 +275,8 @@ class FlickerSettings(Block2Settings):
     #: Our suggestions, from simulated people: start at the strongest contrast (from Block
     #: 1's threshold a spot blind to one frequency was found "not seen" only ~45 % of the
     #: time; from the top ~93 %) and 3 wrong at the strongest = "not seen at maximum".
-    ud_coarse_db: float = 2.0
-    ud_fine_db: float = 1.0
+    ud_coarse_db: float = 4.0          # Aflah, 16 Dec 2026 (was 2 then 1)
+    ud_fine_db: float = 2.0
     ud_reversals: int = 8
     ud_use_last: int = 6
     ud_max_trials: int = 60
@@ -249,8 +287,19 @@ class FlickerSettings(Block2Settings):
     #: 6 reversals (mean of the last 4), and a threshold within 2 dB of the strongest
     #: contrast = "not seen at maximum". Off = the 7 Dec rule (ud_reversals, ud_use_last).
     quick: bool = True
+    #: The quick 1-right descent (11 Dec). Off since Aflah's 16 Dec rule: always 2 right.
+    ud_quick_descent: bool = False
     #: The real flicker rate of every train is checked (see RATE_TOLERANCE_HZ); 0 = off.
     rate_tolerance_hz: float = RATE_TOLERANCE_HZ
+    #: ... and at most this % of the frequency (whichever is smaller); 0 = Hz limit only.
+    rate_tolerance_pct: float = RATE_TOLERANCE_PCT
+
+    def rate_limit_hz(self, hz: float) -> float:
+        """How far a train's real rate may be from ``hz`` and still count."""
+        limit = self.rate_tolerance_hz
+        if self.rate_tolerance_pct > 0 and hz > 0:
+            limit = min(limit, self.rate_tolerance_pct / 100.0 * hz)
+        return limit
 
     @property
     def forced_choice_zest(self) -> bool:
@@ -359,7 +408,8 @@ class FlickerSettings(Block2Settings):
                               reversals=QUICK_REVERSALS if q else self.ud_reversals,
                               use_last=QUICK_USE_LAST if q else self.ud_use_last,
                               max_trials=self.ud_max_trials,
-                              wrong_at_max=self.ud_wrong_at_max, quick_descent=q,
+                              wrong_at_max=self.ud_wrong_at_max,
+                              quick_descent=q and self.ud_quick_descent,
                               near_top_db=QUICK_NEAR_TOP_DB if q else 0.0)
 
     def new_location(self, start: float, top: float = 1.0, floor: float = 0.001):
@@ -692,21 +742,136 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
         screen_key(eye_lost_text(settings.eye_lost_pause_s, "space", abort_key))
         return True
 
+    has_colour = hasattr(backend, "fixation_colour")
+    feedback = watching and settings.fixation_feedback and has_colour
+
+    def plus(colour: str) -> None:
+        """The + colour (white; red = eye off it; green = answer now)."""
+        if has_colour and colour:
+            backend.fixation_colour = colour
+
+    def live_fixation() -> LiveFixation:
+        return LiveFixation(settings.fixation_tolerance_deg, 0.0, settings.fixation_dropout_ms)
+
+    HOLD_POLL_MS = 16.0
+    off_pause_ms = settings.eye_lost_pause_s * 1000.0
+
+    def hold_fixation() -> bool:
+        """Before a patch (16 Dec 2026, lab, as in Block 1): wait until the eye has been
+        on the + for fixation_hold_ms; the + is red while the eye is off it. After
+        eye_lost_pause_s off the + (eye seen) or not seen, pause for the operator; after
+        such a pause the patch goes on (it is judged as usual). True = it paused."""
+        if not feedback or settings.fixation_hold_ms <= 0:
+            return False
+        live = live_fixation()
+        held = off_ms = 0.0
+        while held < settings.fixation_hold_ms:
+            g = monitor.current()
+            state = live.update(time.perf_counter(), g)
+            if state == LiveFixation.ON:
+                held += HOLD_POLL_MS
+                off_ms = 0.0
+                plus(settings.fixation_colour)
+            else:
+                held = 0.0
+                if state == LiveFixation.OFF:
+                    plus(settings.fixation_off_colour)
+                    off_ms += HOLD_POLL_MS
+            if eye_lost(HOLD_POLL_MS, g is not None):
+                plus(settings.fixation_colour)
+                return True
+            if off_pause_ms > 0 and off_ms >= off_pause_ms:
+                counts["look_away_pauses"] = counts.get("look_away_pauses", 0) + 1
+                plus(settings.fixation_colour)
+                screen_key(look_away_text(settings.eye_lost_pause_s, "space", abort_key))
+                return True
+            wait(HOLD_POLL_MS)
+        plus(settings.fixation_colour)
+        return False
+
     def answer_wait(keys: List[str]) -> Tuple[Optional[str], Optional[float], bool]:
         """Forced choice: wait for an answer, with no time limit, but in slices so a
-        person who fell asleep pauses the block (key, ms from the wait's start, paused)."""
-        if not checking:
-            key, rt = backend.wait_for_key(keys, None, fixation=fixation)
-            return key, rt, False
-        waited, paused = 0.0, False
+        person who fell asleep pauses the block (key, ms from the wait's start, paused).
+        The + stays green meanwhile (answer now). 16 Dec 2026 (lab): never red here -- the
+        patch is gone, so where the eye is does not matter, and blinking while answering
+        (to rest the eyes) turned it red. The eye is checked again before the next patch."""
+        cue = settings.answer_cue_colour or settings.fixation_colour
+        plus(cue)
+
+        def on_frame() -> bool:
+            return False
+
+        try:
+            if not checking:
+                key, rt = backend.wait_for_key_watching(keys, None, fixation=fixation,
+                                                        on_frame=on_frame)
+                return key, rt, False
+            waited, paused = 0.0, False
+            while True:
+                key, rt = backend.wait_for_key_watching(keys, ANSWER_SLICE_MS,
+                                                        fixation=fixation,
+                                                        clear_events=waited == 0.0,
+                                                        on_frame=on_frame)
+                if key is not None:
+                    return key, waited + (rt or 0.0), paused
+                waited += ANSWER_SLICE_MS
+                if eye_lost(ANSWER_SLICE_MS):
+                    paused = True
+                    plus(cue)
+        finally:
+            plus(settings.fixation_colour)
+
+    def recalibrate() -> None:
+        """Block 1's setup again (head position, calibration, accuracy check), then go on."""
+        monitor.end()
+        try:
+            again = run_perimetry(dataclasses.replace(settings.setup_settings(),
+                                                      blind_spot_search=False),
+                                  backend, calibration=calibration, rng=rng,
+                                  show_instructions=True, fixation_monitor=monitor)
+        finally:
+            monitor.begin(backend, to_deg)
+        setup.setdefault("recalibrations", []).append(
+            dict(trial=len(rows), gaze_check=again.gaze_check))
+        if again.aborted:
+            raise Aborted
+        wait(settings.resume_delay_ms)
+
+    def check_after_break(where: str) -> None:
+        """16 Dec 2026 (lab): 1 s at the + after a break, as in Block 1. A screen only when
+        the gaze is off by more than break_gaze_check_deg or the eye is not tracked. Kept
+        in setup.break_checks (session.json)."""
+        limit = settings.break_gaze_check_deg
+        if not (watching and limit > 0):
+            return
         while True:
-            key, rt = backend.wait_for_key(keys, ANSWER_SLICE_MS, fixation=fixation,
-                                           clear_events=waited == 0.0)
-            if key is not None:
-                return key, waited + (rt or 0.0), paused
-            waited += ANSWER_SLICE_MS
-            if eye_lost(ANSWER_SLICE_MS):
-                paused = True
+            off, frac = gaze_offset_now(monitor, wait, 1000.0)
+            rec = dict(trial=len(rows), where=where,
+                       offset_deg=None if off is None else round(off, 2),
+                       valid_fraction=round(frac, 2))
+            setup.setdefault("break_checks", []).append(rec)
+            if off is not None and off <= limit and frac >= 0.5:
+                return
+            what = ("the eye was not tracked" if off is None or frac < 0.5 else
+                    f"the gaze is {off:.1f} deg from the  +  (limit {limit:g} deg)")
+            key = backend.show_screen(
+                f"For the operator: after the break {what}.\n"
+                "The head may have moved. Suggested: put it back as before, or calibrate "
+                "again.\n\n"
+                f"SPACE = go on      C = calibrate again      R = check again      "
+                f"{abort_key.upper()} = stop", keys=["space", "c", "r", abort_key])
+            if key == abort_key:
+                rec["operator_choice"] = "stopped"
+                raise Aborted
+            if key == "space":
+                rec["operator_choice"] = "went on"
+                wait(settings.resume_delay_ms)
+                return
+            if key == "c":
+                rec["operator_choice"] = "calibrated again"
+                recalibrate()
+                return
+            rec["operator_choice"] = "checked again"
 
     def one(track: Optional[Track], catch_hz: float) -> dict:
         gap = rng.uniform(settings.iti_min_ms, settings.iti_max_ms)
@@ -714,6 +879,9 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
         paused = eye_lost(gap)
         if paused:
             wait(gap)                           # never a patch straight after SPACE
+        if hold_fixation():
+            paused = True
+            wait(gap)
         catch = track is None
         hz = catch_hz if catch else track.requested_hz
         k = k_of[hz]
@@ -761,7 +929,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
         wrong_rate = (not catch and settings.rate_tolerance_hz > 0
                       and timing["real_hz"] != ""
                       and abs(timing["real_hz"] - shown_hz(k, refresh, settings.flicker))
-                      > settings.rate_tolerance_hz)
+                      > settings.rate_limit_hz(shown_hz(k, refresh, settings.flicker)))
         anticipated = any(rt < settings.anticipation_ms for _, rt in presses)
         on_time = [(key, rt) for key, rt in presses if rt >= settings.anticipation_ms]
         if forced:
@@ -839,6 +1007,15 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 row.update(counts=0, note=" ".join(["FIXATION_BREAK"] + [
                     n for n in str(row["note"]).split() if n.startswith("WRONG_RATE")]
                     + notes))
+            elif (row["counts"] and not correct and settings.blink_min_ms > 0
+                  and getattr(track, "blink_repeats", 0) < BLINK_REPEATS_PER_TRACK
+                  and hasattr(monitor, "longest_gap_ms")
+                  and monitor.longest_gap_ms(t_on, t_off) >= settings.blink_min_ms):
+                # A blink during the patch, then a wrong answer: it may have been missed
+                # because of the blink; shown again later (lab, 16 Dec, as Block 1).
+                track.blink_repeats = getattr(track, "blink_repeats", 0) + 1
+                counts["blinks"] = counts.get("blinks", 0) + 1
+                row.update(counts=0, note=" ".join(["BLINK"] + notes))
         if not catch:
             track.presentations += 1
             track.next_orientation = VERTICAL if orientation == HORIZONTAL else HORIZONTAL
@@ -874,9 +1051,13 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 if presses:
                     key, rt = presses[0]
                 else:
-                    key, rt = backend.wait_for_key(
-                        answer_keys + [abort_key], None if forced else settings.response_ms,
-                        fixation=fixation)
+                    plus(settings.answer_cue_colour or settings.fixation_colour)
+                    try:
+                        key, rt = backend.wait_for_key(
+                            answer_keys + [abort_key],
+                            None if forced else settings.response_ms, fixation=fixation)
+                    finally:
+                        plus(settings.fixation_colour)
                     if key == abort_key:
                         raise Aborted
                 answer = ANSWER_KEYS.get(key or "", "")
@@ -935,6 +1116,8 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                           else "start."))
             if settings.practice_trials and not rows:
                 practice()
+        if not setup.get("gaze_check"):
+            check_after_break("start of the block")      # after the pause between blocks
         last_place = None
         p_catch = settings.catch_used / (1.0 + settings.catch_used)
         while True:
@@ -946,6 +1129,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 left = sum(1 for t in tracks if not t.loc.finished())
                 screen_key(f"Short break.  {done} trials done, {left} of {len(tracks)} "
                            "staircases still going.\n\nPress SPACE to go on.")
+                check_after_break(f"break after {done} trials")
             if p_catch > 0 and rng.random() < p_catch:
                 one(None, rng.choice(settings.frequencies))
                 continue
@@ -986,17 +1170,29 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                           practice_rows=practice_rows)
 
 
+def look_away_text(seconds: float, go_key: str, stop_key: str) -> str:
+    """The operator's screen when the eye was seen but off the + for ``seconds``."""
+    return (f"PAUSED: the eye has been off the  +  for {seconds:g} s.\n\n"
+            "Ask the person to keep looking at the  +  in the middle all the time\n"
+            "and to find the patches out of the corner of the eye.\n\n"
+            f"Press {go_key.upper()} to go on   ({stop_key.upper()} stops and saves).")
+
+
 def task_text(settings: FlickerSettings) -> str:
     """What the person is told before the block."""
     head = ("THE FLICKER TEST\n\nKeep looking at the  +  in the middle all the time.\n\n"
             f"A flickering striped patch will appear for {settings.train_ms / 1000:g} "
             "seconds somewhere around it.\n")
     keys = ("LEFT arrow  =  horizontal stripes  (like  =  )\n"
-            "RIGHT arrow  =  vertical stripes  (like  ||  )\n\n")
+            "UP arrow  =  vertical stripes  (like  ||  )\n\n")
     if settings.must_answer:
-        return (head + "After EVERY patch, say which way its stripes go:\n\n" + keys
+        green = (f"When the  +  turns {settings.answer_cue_colour.upper()}, answer"
+                 if settings.answer_cue_colour else "After EVERY patch, answer")
+        red = ("If the  +  turns RED, your eye has left it: look back at the  + .\n"
+               if settings.fixation_feedback else "")
+        return (head + green + ": which way did its stripes go?\n\n" + keys
                 + "Always answer, even if you saw nothing: then just guess.\n"
-                "You may answer while the patch is still on. Take your time.")
+                "You may answer while the patch is still on.\n" + red)
     return (head + "If you see it, say which way its stripes go:\n\n" + keys
             + "Answer ONCE. You may answer while the patch is still on.\n"
             "If you see nothing, do not press.")
@@ -1236,14 +1432,18 @@ def results_text(outcome: FlickerOutcome) -> str:
               (f"Catch trials: {allr['catch_trials']}, false presses "
                f"{allr['false_presses']} ({allr['false_press_pct']}%)"
                if allr["catch_trials"] else "No catch trials"),
-              f"Eye off the +: {outcome.counts['fixation_breaks']}   dropped frames: "
+              f"Eye off the +: {outcome.counts['fixation_breaks']}   blinks repeated: "
+              f"{outcome.counts.get('blinks', 0)}   dropped frames: "
               f"{outcome.counts['dropped_frames']}",
               (f"WRONG FLICKER SPEED: {outcome.counts.get('wrong_rate', 0)} trains "
                "(screen too slow; see trials.csv note WRONG_RATE)"
                if outcome.counts.get("wrong_rate") else "Flicker speed: right in every train"),
               (f"PAUSED {outcome.counts['eye_lost_pauses']} time(s): the eye was not seen "
                f"for {outcome.settings.eye_lost_pause_s:g} s (asleep?)"
-               if outcome.counts.get("eye_lost_pauses") else "No pauses for a lost eye"),
+               if outcome.counts.get("eye_lost_pauses") else "No pauses for a lost eye")
+              + (f"\nPAUSED {outcome.counts['look_away_pauses']} time(s): the eye was off "
+                 f"the + for {outcome.settings.eye_lost_pause_s:g} s"
+                 if outcome.counts.get("look_away_pauses") else ""),
               describe_flat_field(outcome.flat_field)]
     return "\n".join(lines)
 

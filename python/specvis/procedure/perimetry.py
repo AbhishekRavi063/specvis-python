@@ -1731,7 +1731,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             attempt += 1
             if do_cal:
                 key = backend.show_screen(
-                    "Eye tracker calibration.\n\nKeep BOTH eyes open, chin on the chin rest.\n"
+                    "Eye tracker calibration.\n\nKeep the patch ON the other eye (only the "
+                    "tested eye is calibrated), chin on the chin rest.\n"
                     "A target will appear in 5 places. Look at its centre each time "
                     "until it moves.\n\n"
                     + ("Glasses: tilt the frame slightly forward if the tracker loses the "
@@ -1884,7 +1885,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             # Lab report 15 Nov: green must also mean "both eyes inside the circle", and
             # (our addition) inside the tracker's track box, not at its edge.
             placed = []
-            for side in ("left", "right"):
+            # 16 Dec 2026 (lab): only the tested eye, so the other eye's patch stays on
+            # from the start (taking it off for this screen moved the head).
+            for side in (("left",) if settings.eye == "L" else ("right",)):
                 o = head.get(side)
                 if o is not None:
                     placed.append((side, eye_px(o), o))
@@ -1913,7 +1916,8 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 marks.append(Mark(pos, r, "L" if side == "left" else "R",
                                   "lightgreen" if good else "orange"))
             if d is None:
-                line = "Eyes not found: sit with the chin on the chin rest, look at the screen."
+                line = ("The tested eye is not found: sit with the chin on the chin rest, "
+                        "look at the screen (patch on the other eye).")
             else:
                 line = (f"Distance {d / 10:.1f} cm  (set {set_mm / 10:.1f} cm)  -  " +
                         ("good" if dist_ok else
@@ -1948,11 +1952,13 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     line += ("  (the eyes are near the top or bottom of the tracker's "
                              "view: tracking may drop out)")
             key = backend.show_status(
-                ("Position the head: both eyes inside the circle.\n" if vertical else
-                 "Position the head: both eyes centred, at the circle's middle height.\n"
+                ("Position the head: the tested eye inside the circle (patch on the "
+                 "other eye).\n" if vertical else
+                 "Position the head: the tested eye at the circle's middle height "
+                 "(patch on the other eye).\n"
                  if settings.head_check_height else
-                 "Position the head: both eyes centred left-right (between the circle's "
-                 "sides).\n") + line +
+                 "Position the head: the tested eye between the circle's sides (patch "
+                 "on the other eye).\n") + line +
                 f"\n\n{seen_key.upper()} = continue   {abort_key.upper()} = stop",
                 marks, 100.0, keys=[seen_key, abort_key])
             last_d = d if d is not None else last_d

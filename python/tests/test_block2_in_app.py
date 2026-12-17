@@ -71,7 +71,7 @@ class Person(NullBackend):
                 return r
             horizontal = np.abs(np.diff(b, axis=0)).mean() > np.abs(np.diff(b, axis=1)).mean()
             if not blind:
-                r.keys = [("left" if horizontal else "right", 600.0)]
+                r.keys = [("left" if horizontal else "up", 600.0)]
             return r
         self.block1_patches += 1                            # Block 1
         if self.escape_block1 and self.block1_patches > 20:
@@ -232,7 +232,7 @@ with tempfile.TemporaryDirectory() as tmp:
     order = [i for i, t in enumerate(p.screens) if "Part 1 finished" in t]
     stripes = [i for i, t in enumerate(p.screens) if t.startswith("THE STRIPES TEST")]
     require(order and stripes and order[0] < stripes[0]
-            and "RIGHT arrow = vertical" in p.screens[order[0]],
+            and "UP arrow = vertical" in p.screens[order[0]],
             "a pause screen in Block 2's words, then Block 2's instructions")
     require(all((f2 / x).exists() for x in ("trials.csv", "summary.csv", "overall.csv",
                                              "results_std.csv", "block2_greymap.png")),

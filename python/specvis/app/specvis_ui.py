@@ -1361,19 +1361,18 @@ class FlickerDialog(QDialog):
         self.catch.setEnabled(not zest)
         self.answers.setEnabled(method == fl.ZEST_FC)
         self.quick.setEnabled(method == fl.UPDOWN_FC)
-        forced = ("Forced choice: after every patch LEFT arrow = horizontal stripes, RIGHT = "
+        forced = ("Forced choice: after every patch LEFT arrow = horizontal stripes, UP = "
                   "vertical, guessing if nothing was seen; no time limit; no catch trials. ")
         self.task.setText(
-            forced + "2-down-1-up: 2 right in a row -> 2 dB fainter, 1 wrong -> 2 dB "
-            "stronger, 1 dB after the first reversal (contrast x1.585, then x1.259; "
+            forced + "2-down-1-up (Aflah, 16 Dec): 2 right in a row -> 4 dB fainter, 1 wrong "
+            "-> 4 dB stronger, 2 dB after the first reversal (as Block 1's 4-2; "
             "dB = 10 log10(1/C)); from the strongest contrast; "
-            + ("QUICK: on the way down 1 right is enough for the next step, until the "
-               "first wrong; 6 reversals, threshold = mean of the last 4; within 2 dB of "
+            + ("QUICK: 6 reversals, threshold = mean of the last 4; within 2 dB of "
                "the strongest = not seen." if self.quick.isChecked() else
                "8 reversals, threshold = mean of the last 6.")
             if method == fl.UPDOWN_FC else
             forced + "ZEST allows for the 50 % guessing." if zest else
-            "LEFT arrow = horizontal stripes, RIGHT = vertical, nothing if not seen. A right "
+            "LEFT arrow = horizontal stripes, UP = vertical, nothing if not seen. A right "
             "answer counts as seen (4-2 staircase).")
         problem = self.problem()
         self.ok_button.setEnabled(problem is None)

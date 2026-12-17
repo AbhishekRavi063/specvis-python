@@ -274,8 +274,9 @@ run_perimetry(PerimetrySettings(participant_id="POS", strategy=FULL_THRESHOLD,
               fixation_monitor=Tracker(distance=342.0))
 text, marks = obs.statuses[0]
 require("Distance 34.2 cm" in text and "good" in text
-        and sorted(m.label for m in marks if m.label) == ["L", "R"],
-        "live positioning screen: both eyes drawn, distance shown, 'good' inside +/-1 cm")
+        and sorted(m.label for m in marks if m.label) == ["R"],
+        "live positioning screen: the tested eye drawn (16 Dec: the patch stays on the "
+        "other eye), distance shown, 'good' inside +/-1 cm")
 
 print("5b. the tracker's own screen size is checked")
 o = session(Tracker())
@@ -310,7 +311,7 @@ ring = next(m for m in marks if not m.label)
 eyes_m = [m for m in marks if m.label]
 inside = all(math.hypot(m.centre_px[0] - ring.centre_px[0],
                         m.centre_px[1] - ring.centre_px[1]) < ring.radius_px for m in eyes_m)
-require(len(eyes_m) == 2 and inside and abs(eyes_m[0].centre_px[1] - ring.centre_px[1]) < 1,
+require(len(eyes_m) == 1 and inside and abs(eyes_m[0].centre_px[1] - ring.centre_px[1]) < 1,
         "eyes level with the screen centre (tracker tilted 20 deg) are drawn inside the circle")
 
 

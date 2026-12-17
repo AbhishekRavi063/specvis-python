@@ -8,7 +8,7 @@ the places and the contrast of every patch:
 * the spots Block 1 marked "not seen" (red), and the natural blind spot (the grid spots
   Block 1 dropped as blind spot, hatched), at **the highest contrast** the screen gives.
 
-Two stripe directions, horizontal (LEFT arrow) and vertical (RIGHT arrow), each shown
+Two stripe directions, horizontal (LEFT arrow) and vertical (UP arrow; RIGHT before 16 Dec), each shown
 twice per spot: 4 patches per spot per condition. Conditions, one phase after another:
 **static** first (the patch does not reverse); when it is done, **20 and 38 Hz** pattern
 reversal, mixed in a random order.
@@ -75,8 +75,9 @@ PRESET4_TRACKER = dict(eye_distance_tolerance_mm=20.0, fixation_tolerance_deg=3.
                        fixation_dropout_ms=150.0, fixation_off_grace_ms=150.0,
                        fixation_break_max_out_frac=0.25, blink_min_ms=100.0,
                        post_blink_delay_ms=300.0, tracker_monocular_calibration=True)
-#: The answer keys: LEFT = horizontal, RIGHT = vertical.
-ANSWER_KEYS = {"left": HORIZONTAL, "right": VERTICAL}
+#: The answer keys: LEFT = horizontal, UP = vertical (16 Dec 2026, lab: LEFT / RIGHT was
+#: confusing -- UP points the way vertical stripes run).
+ANSWER_KEYS = {"left": HORIZONTAL, "up": VERTICAL}
 #: The awareness rating (``awareness_rating``): top-row or keypad digits.
 RATING_KEYS = {"1": 1, "2": 2, "3": 3, "num_1": 1, "num_2": 2, "num_3": 3}
 STATIC = 0.0                     # a "rate" of 0 Hz = a static patch
@@ -776,7 +777,7 @@ def run_block2(settings: Block2Settings, backend: StimulusBackend,
                        if settings.forced_choice else
                        "If you see it, say which way its stripes went:\n\n")
                     + "LEFT arrow  =  horizontal stripes  (like  =  )\n"
-                    "RIGHT arrow  =  vertical stripes  (like  ||  )\n\n"
+                    "UP arrow  =  vertical stripes  (like  ||  )\n\n"
                     "Answer ONCE. You may answer while the patch is still on.\n"
                     + ("If you saw nothing, guess (quickly).\n" if settings.forced_choice
                        else "If you see nothing, do not press.\n")

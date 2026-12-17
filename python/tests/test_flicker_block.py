@@ -78,12 +78,12 @@ class Person(NullBackend):
             self.b2_trains.append((len(polarities), fpr))
             horizontal = np.abs(np.diff(b, axis=0)).mean() > np.abs(np.diff(b, axis=1)).mean()
             if c > self.flicker_limit and not blind:
-                right = "left" if horizontal else "right"
+                right = "left" if horizontal else "up"
                 wrong = "right" if horizontal else "left"
                 bad = self.wrong_every and self.block2_patches % self.wrong_every == 0
                 r.keys = [(wrong if bad else right, 600.0)]
             elif self.guess:                                # forced choice: a coin flip
-                r.keys = [(self.guess_rng.choice(("left", "right")), 700.0)]
+                r.keys = [(self.guess_rng.choice(("left", "up")), 700.0)]
             return r
         self.block1_patches += 1                            # Block 1
         if self.escape_block1 is not None and self.block1_patches > self.escape_block1:
@@ -136,13 +136,15 @@ require(d.flicker == fl.ON_OFF and d.train_ms == 500.0
         and (d.iti_min_ms, d.iti_max_ms) == (400.0, 500.0),
         "on/off, 0.5 s patch, 400-500 ms gap (Aflah, 6 Dec)")
 require(d.method == fl.UPDOWN_FC and d.must_answer and d.catch_used == 0.0
-        and (d.ud_coarse_db, d.ud_fine_db, d.ud_reversals, d.ud_use_last) == (2, 1, 8, 6)
+        and (d.ud_coarse_db, d.ud_fine_db, d.ud_reversals, d.ud_use_last) == (4, 2, 8, 6)
         and d.practice_trials == 8,
-        "forced-choice 2-down-1-up by default (Aflah, 7 Dec): 2 then 1 dB (10 log10; his "
-        "'4 then 2' in the old 20 log10), 8 reversals, "
+        "forced-choice 2-down-1-up by default (Aflah, 7 Dec): 4 then 2 dB (10 log10, as "
+        "Block 1; Aflah 16 Dec), 8 reversals, "
         "mean of last 6 (the 7 Dec rule, quick off); no catch trials; 8 practice")
 require(d.quick, "the quick 2-down-1-up is the default (11 Dec; test_block2_and_3_quick)")
-u = dataclasses.replace(d, quick=False).new_location(0.05, top=0.9, floor=0.002)
+# the step mechanics, with the 7-16 Dec steps (2 then 1 dB):
+u = dataclasses.replace(d, quick=False, ud_coarse_db=2.0,
+                        ud_fine_db=1.0).new_location(0.05, top=0.9, floor=0.002)
 require(abs(u.next_level() - 0.9) < 1e-6, "2-down-1-up starts at the strongest contrast")
 db0 = fl.to_db(u.next_level())
 u.record(True)
