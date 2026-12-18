@@ -175,6 +175,16 @@ def block2_from_job(job: dict, settings, calibration, block1_folder: str, setup:
         block1_folder=block1_folder, setup=setup)
 
 
+def _save_metrics(folder) -> None:
+    """metrics.csv (FP, FN, fixation losses, ...: specvis.procedure.metrics) in the run's
+    folder. Never stops a session: a failure is only printed."""
+    try:
+        from specvis.procedure.metrics import write_metrics
+        write_metrics(folder)
+    except Exception as e:                         # noqa: BLE001
+        print(f"metrics not saved: {e}", flush=True)
+
+
 def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
             perimetry_dir: pathlib.Path = PERIMETRY_DIR, block2_dir: pathlib.Path = BLOCK2_DIR,
             blind_spots: BlindSpotStore = None, rng=None, show_instructions: bool = True,
@@ -229,6 +239,7 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
                                perimetry_dir / f"{settings.participant_id}_{settings.eye}_{stamp}"),
                                table)
         spots.add(settings.participant_id, settings.eye, outcome.blind_spot_map, folder.name)
+        _save_metrics(folder)
         result.update(folder=str(folder), valid=outcome.valid)
         print(f"saved {folder}", flush=True)
         if test == "block1" or (outcome.aborted and test == "all"):
@@ -385,6 +396,7 @@ def run_flicker_blocks(job, backend, settings, calibration, block1_folder, test,
                                 / f"{fs.participant_id}_{outcome.settings.eye}_{stamp}"),
             extra=dict(started_from=f"app, mode {test}"))
         print(f"saved {folder}", flush=True)
+        _save_metrics(folder)
         result.update({f"{key}_folder": str(folder), f"{key}_kind": "flicker",
                        f"{key}_aborted": outcome.aborted,
                        f"{key}_valid": not outcome.aborted and outcome.counts["trials"] > 0})

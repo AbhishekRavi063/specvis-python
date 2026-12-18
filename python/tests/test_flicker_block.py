@@ -297,6 +297,9 @@ with tempfile.TemporaryDirectory() as tmp:
                            tmp, person=Person(blind_left=True, guess=True, flicker_limit=0.15),
                            name="guess")
         fg = pathlib.Path(res["block2_folder"])
+        mtxt = (fg / "metrics.csv").read_text(encoding="utf-8")
+        require(all(k in mtxt for k in ("TP (true", "TN (true", "FP (false", "FN (false")),
+                "18 Dec: the flicker folder has metrics.csv with TP, TN, FP, FN")
         summ = read_csv(fg / "summary.csv")
         left = [r for r in summ if float(r["x_deg"]) < -0.5]
         right = [r for r in summ if float(r["x_deg"]) > 0.5 and r["kind"] != "blind spot"]

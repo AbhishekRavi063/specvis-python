@@ -211,6 +211,9 @@ with tempfile.TemporaryDirectory() as tmp:
     require(len(enters) == 1, f"the tracker was calibrated once ({len(enters)})")
     require(ct.begins == 2, "one tracker object for both blocks (started per block)")
     f1, f2 = pathlib.Path(res["folder"]), pathlib.Path(res["block2_folder"])
+    mrows = (f1 / "metrics.csv").read_text(encoding="utf-8")
+    require(all(k in mrows for k in ("TP (true", "TN (true", "FP (false", "FN (false")),
+            "18 Dec: Block 1 folder has metrics.csv with TP, TN, FP, FN")
     m1 = json.loads((f1 / "session.json").read_text(encoding="utf-8"))
     m2 = json.loads((f2 / "session.json").read_text(encoding="utf-8"))
     require(m2["block1_folder"] == str(f1) and m2["settings"]["block1_folder"] == str(f1),

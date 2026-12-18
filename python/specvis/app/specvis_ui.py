@@ -59,6 +59,7 @@ from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, 
 from ..procedure.fixation import FIX_BLIND_SPOT, FIX_MOUSE, FIX_NONE, FIX_TRACKER
 from ..procedure import block2 as b2
 from ..procedure import flicker as fl
+from ..procedure import metrics as run_metrics
 from ..procedure.session import SessionError
 from ..procedure.prior_table import PriorTable, build_prior_table
 from . import specvis_map, store
@@ -621,6 +622,99 @@ def _session_meta(info: store.SessionInfo) -> dict:
         return {}
 
 
+#: Which metrics the operator chose to show (18 Dec 2026), kept between sessions.
+METRICS_CHOICE_FILE = store.DATA_DIR / "metrics_shown.json"
+
+
+def _metrics_shown(kind: str) -> List[str]:
+    try:
+        got = json.loads(METRICS_CHOICE_FILE.read_text(encoding="utf-8")).get(kind)
+        if isinstance(got, list):
+            return [str(k) for k in got]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return list(run_metrics.DEFAULT_FLICKER if kind == "flicker" else run_metrics.DEFAULT_BLOCK1)
+
+
+def _save_metrics_shown(kind: str, keys: List[str]) -> None:
+    try:
+        d = json.loads(METRICS_CHOICE_FILE.read_text(encoding="utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    d[kind] = list(keys)
+    try:
+        METRICS_CHOICE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        METRICS_CHOICE_FILE.write_text(json.dumps(d, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+class MetricsPanel(QFrame):
+    """18 Dec 2026 (Aflah): FP, FN, fixation losses and the like next to the map, the
+    ones the operator picks with "Choose metrics..." (all are in the run's metrics.csv)."""
+
+    def __init__(self, folder: pathlib.Path):
+        super().__init__()
+        self.folder = pathlib.Path(folder)
+        self.all = run_metrics.run_metrics(self.folder)
+        try:
+            meta = json.loads((self.folder / "session.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        self.kind = "flicker" if meta.get("kind") == "flicker" else "block1"
+        self.setObjectName("display")
+        self.setStyleSheet("#display { border:1px solid #B4B2A9; }")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(10, 6, 10, 6)
+        head = QHBoxLayout()
+        head.addWidget(QLabel("<b>Metrics</b>"))
+        head.addStretch(1)
+        b = _button("Choose metrics…", self.choose)
+        b.setToolTip("Pick which metrics to show here. All of them are saved in the run's "
+                     "metrics.csv.")
+        head.addWidget(b)
+        v.addLayout(head)
+        self.body = QLabel("")
+        self.body.setWordWrap(True)
+        self.body.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(self.body)
+        self.show_chosen()
+
+    def show_chosen(self) -> None:
+        if not self.all:
+            self.body.setText("(no metrics: the run's files could not be read)")
+            return
+        keys = _metrics_shown(self.kind)
+        chosen = [m for m in self.all if m["key"] in keys] or self.all[:5]
+        self.body.setText(" &nbsp;|&nbsp; ".join(
+            f"{m['label']}: <b>{m['value']}</b>" for m in chosen))
+        self.body.setToolTip("\n".join(f"{m['label']}: {m['value']}"
+                                        + (f"  ({m['note']})" if m["note"] else "")
+                                        for m in self.all))
+
+    def choose(self) -> None:
+        d = QDialog(self)
+        d.setWindowTitle("Choose metrics")
+        lay = QVBoxLayout(d)
+        keys = _metrics_shown(self.kind)
+        boxes = []
+        for m in self.all:
+            cb = QCheckBox(f"{m['label']}: {m['value']}"
+                           + (f"   ({m['note']})" if m["note"] else ""))
+            cb.setChecked(m["key"] in keys)
+            boxes.append((m["key"], cb))
+            lay.addWidget(cb)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                              | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        if d.exec():
+            _save_metrics_shown(self.kind, [k for k, cb in boxes if cb.isChecked()])
+            self.show_chosen()
+
+
 class ResultsDialog(QDialog):
     """Map, checks, points and info for one session. Specvis's results window."""
 
@@ -638,6 +732,7 @@ class ResultsDialog(QDialog):
         self.resize(1250, 880)
         v = QVBoxLayout(self)
         v.addWidget(self._checks_label())
+        v.addWidget(MetricsPanel(info.folder))
 
         self.grid_png = self._tmp / "grid.png"
         if self.rows:
@@ -1098,6 +1193,19 @@ TESTS = {"Block 1": "block1", "Blocks 1 + 2": "both",
          "Block 3 only": "block3"}
 #: Tests that run on an earlier Block 1 run (no perimetry now).
 ONLY_TESTS = ("block2", "block3")
+#: 18 Dec 2026 (lab): the same tests without the eye tracker, to try things out. The +
+#: is shown; no gaze check, calibration, red + or eye pauses. Not for the study.
+NO_TRACKER_TESTS = {"Block 2 only, no eye tracker": "block2",
+                    "Blocks 1 + 2, no eye tracker": "both"}
+
+
+def test_label(test: str, no_tracker: bool = False) -> str:
+    """The Test drop-down's text for a test (and the no-eye-tracker choice)."""
+    if no_tracker:
+        for k, v in NO_TRACKER_TESTS.items():
+            if v == test:
+                return k
+    return next(k for k, v in TESTS.items() if v == test)
 
 
 class Block2Dialog(QDialog):
@@ -1438,6 +1546,7 @@ class FlickerResultsWidget(QWidget):
                 f"answers, catch trials {allr.get('catch_trials', '?')}, false presses "
                 f"{allr.get('false_presses', '?')}")
         v.addWidget(QLabel(head))
+        v.addWidget(MetricsPanel(folder))
         cols = ["condition", "shown_hz", "spots", "with_threshold", "not_seen_at_max",
                 "better_than_range", "not_finished", "blind_spot_seen", "mean_db"]
         names = ["Frequency", "Shown (Hz)", "Spots", "Threshold found", "Not seen at max",
@@ -1591,6 +1700,8 @@ class SpecvisWindow(QMainWindow):
         self._source_values: Optional[dict] = {}
         #: What START runs: "block1" (perimetry, the default), "both" or "block2".
         self.test = "block1"
+        #: The test runs without the eye tracker (NO_TRACKER_TESTS), whatever Step 4 says.
+        self.no_tracker = False
         self.block2 = b2.app_defaults()
         #: Which Block 2: "flicker" (the new design, default) or "classic" (stripes test).
         self.block2_kind = "flicker"
@@ -2145,31 +2256,47 @@ class SpecvisWindow(QMainWindow):
         bl.setSpacing(10)
         br.setSpacing(10)
         self.f_key_answer, self.f_key_pause, self.f_key_cancel = (
-            _fixed(QComboBox(), 200, 40), _fixed(QComboBox(), 200, 40), _fixed(QComboBox(), 200, 40))
+            _fixed(QComboBox(), 250, 40), _fixed(QComboBox(), 250, 40), _fixed(QComboBox(), 250, 40))
         for box, name in ((self.f_key_answer, "Answer to stimulus"),
                           (self.f_key_pause, "Pause procedure"), (self.f_key_cancel, "Cancel procedure")):
             box.addItems(KEYS)
-            bl.addLayout(_row([_lab(name, 190, 40, 18), box], spacing=10))
-        self.f_test = _fixed(QComboBox(), 200, 40)
-        self.f_test.addItems(list(TESTS))
+            bl.addLayout(_row([_lab(name, 170, 40, 18), box], spacing=10))
+        self.f_test = _fixed(QComboBox(), 250, 40)
+        self.f_test.addItems(list(TESTS) + list(NO_TRACKER_TESTS))
         self.f_test.setToolTip("Block 1: the perimetry only.  Blocks 1 + 2 + 3: one session, "
                                "the setup once, then flicker Block 2 (30, 40 Hz) and Block 3 "
                                "(6, 10, 20 Hz) on the map just measured.  Block 2 only / "
                                "Block 3 only: that block on this person's latest finished "
-                               "Block 1 run for this eye (also to redo a block).")
+                               "Block 1 run for this eye (also to redo a block).  '..., no eye "
+                               "tracker': the same with the + but no gaze check (to try "
+                               "things out; not for the study).")
         self.f_test.currentIndexChanged.connect(self._read_test)
-        bl.addLayout(_row([_lab("Test", 190, 40, 18), self.f_test], spacing=10))
-        self.b_block2 = _fixed(_button("Block 2 settings…", self.block2_settings), 195, 40)
-        self.b_block1_run = _fixed(_button("Choose Block 1 run…", self.choose_block1), 195, 40)
+        bl.addLayout(_row([_lab("Test", 170, 40, 18), self.f_test], spacing=10))
+        # 18 Dec 2026 (lab): the block buttons one under the other, lined up under the
+        # Test drop-down (as Procedure's Settings button), only the ones that apply.
+        self.b_block2 = _fixed(_button("Block 2 settings…", self.block2_settings), 250, 40)
+        self.b_block1_run = _fixed(_button("Choose Block 1 run…", self.choose_block1), 250, 40)
         self.b_block1_run.setToolTip("Block 2 only: pick a Block 1 run folder by hand "
                                      "(default: the latest finished one)")
-        bl.addLayout(_row([self.b_block2, self.b_block1_run], spacing=10))
         self.b_continue = _fixed(_button("Continue stopped block…", self.choose_continue),
-                                 400, 40)
+                                 250, 40)
         self.b_continue.setToolTip("Flicker Block 2 or 3 stopped early: go on where it "
                                    "stopped (its own settings). To redo a block instead, "
                                    "choose 'Block 2 only' or 'Block 3 only' and START.")
-        bl.addLayout(_row([self.b_continue], spacing=10))
+        col = QWidget()
+        cv = QVBoxLayout(col)
+        cv.setContentsMargins(0, 0, 0, 0)
+        cv.setSpacing(10)
+        for b in (self.b_block2, self.b_block1_run, self.b_continue):
+            cv.addWidget(b)            # a hidden button takes no room
+        h = QHBoxLayout()
+        h.setSpacing(10)
+        h.addStretch(1)
+        h.addWidget(_lab("", 170, 40), 0, Qt.AlignmentFlag.AlignTop)
+        h.addWidget(col, 0, Qt.AlignmentFlag.AlignTop)
+        h.addStretch(1)
+        bl.addLayout(h)
+        bl.addStretch(1)
         self.f_procedure = _fixed(QComboBox(), 200, 40)
         self.f_procedure.addItems(["SITA Fast", "ZEST (full)", "Full Threshold (4-2)"])
         self.f_procedure.setToolTip("SITA Fast: SITA Fast's published rules around a ZEST engine "
@@ -2188,6 +2315,7 @@ class SpecvisWindow(QMainWindow):
                                 "OFF afterwards (uses the table)")
         self.f_pilot.toggled.connect(self._read)
         br.addLayout(_row([self.l_pilot, self.f_pilot], spacing=10))
+        br.addStretch(1)
         bottom.addStretch(1)
         bottom.addWidget(_box(bl, 450))
         bottom.addWidget(_vseparator())
@@ -2217,13 +2345,15 @@ class SpecvisWindow(QMainWindow):
     def _read_test(self, *_) -> None:
         if self._loading:
             return
-        self.test = TESTS[self.f_test.currentText()]
+        label = self.f_test.currentText()
+        self.no_tracker = label in NO_TRACKER_TESTS
+        self.test = NO_TRACKER_TESTS[label] if self.no_tracker else TESTS[label]
         self.continue_choice = None
         self._refresh()
 
     def _show_test(self) -> None:
         self._loading = True
-        self.f_test.setCurrentText(next(k for k, v in TESTS.items() if v == self.test))
+        self.f_test.setCurrentText(test_label(self.test, self.no_tracker))
         self._loading = False
 
     def block1_run(self) -> Optional[pathlib.Path]:
@@ -2351,6 +2481,7 @@ class SpecvisWindow(QMainWindow):
         if cs.eye in ("L", "R") and cs.eye != self.settings.eye:
             self.f_eye.setCurrentIndex(0 if cs.eye == "R" else 1)
         self.test = f"block{cs.block}"
+        self.no_tracker = False
         self._show_test()
         self.continue_choice = path
         self._refresh()
@@ -2682,13 +2813,14 @@ class SpecvisWindow(QMainWindow):
             f"Background         {self.f_bg_lum.text()} cd/m2"
             + (", dithered" if s.dithering else ""),
             f"Stimuli            {EXTENT_NAMES.get(s.extent, s.extent)}: {len(kept)} tested",
-            f"Fixation           {s.fixation_colour} +, check: {s.fixation_monitoring}",
+            f"Fixation           {s.fixation_colour} +, check: "
+            + ("none (no eye tracker test)" if self.no_tracker else s.fixation_monitoring),
             f"Keys               {s.answer_key} / {s.pause_key} / {s.cancel_key}",
             f"Procedure          {strategy_label(s)}, pilot mode "
             f"{'ON' if s.pilot_mode else 'off'}, practice trials {s.practice_trials}",
             f"Normal table       {self._table_text()}",
         ]
-        test_name = next(k for k, v in TESTS.items() if v == self.test)
+        test_name = test_label(self.test, self.no_tracker)
         lines.append(f"Test               {test_name}"
                      + (f" ({self.block2_text()})" if self.test != "block1" else ""))
         b1_sf = self._block1_sf() if self.test != "block1" else None
@@ -2800,6 +2932,7 @@ class SpecvisWindow(QMainWindow):
         """A preset's Test choice and Block 2 settings (old presets: Block 1 only, and
         Block 2's defaults)."""
         self.test = preset.test if preset.test in TESTS.values() else "block1"
+        self.no_tracker = False
         self.block2 = b2.app_settings(preset.block2)
         self.block2_kind = block2_kind_of(preset.block2)
         self.flicker = fl.app_settings((preset.block2 or {}).get("flicker"))
@@ -2831,6 +2964,8 @@ class SpecvisWindow(QMainWindow):
 
     def job(self) -> dict:
         d = settings_to_dict(self.settings)
+        if self.no_tracker:
+            d["fixation_monitoring"] = FIX_NONE     # the + only, no gaze check
         d["participant_id"] = self.patient.id if self.patient else "unknown"
         d["correction"] = self.patient.correction_for(self.settings.eye) if self.patient else {}
         scale = self.current_scale()
@@ -2839,7 +2974,8 @@ class SpecvisWindow(QMainWindow):
                 "scale": dataclasses.asdict(scale) if scale else None,
                 "flat_field": (dataclasses.asdict(self.current_flat_field())
                                if self.current_flat_field() else None),
-                "test": self.test, "block2": b2.app_settings(self.block2),
+                "test": self.test, "no_eye_tracker": self.no_tracker,
+                "block2": b2.app_settings(self.block2),
                 "block2_kind": self.block2_kind, "flicker": fl.app_settings(self.flicker),
                 "block1_folder": (self.block1_choice or "") if self.test in ONLY_TESTS else "",
                 "continue_folder": (self.continue_choice or "")
@@ -2876,6 +3012,8 @@ class SpecvisWindow(QMainWindow):
         job_path = self._write_job()
         what = {"block1": "Block 1", "both": "Block 1 + Block 2", "block2": "Block 2",
                 "block3": "Block 3", "all": "Blocks 1 + 2 + 3"}[self.test]
+        if self.no_tracker:
+            what += " (no eye tracker)"
         if self.continue_choice:
             what = f"Continuing {what}"
         self.status.setText(f"{what} running on the stimulus screen: {self.patient.id}, "

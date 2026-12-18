@@ -112,6 +112,17 @@ bg_mean, _ = background_for(s2, cal)
 require(cal.calibrated and abs(bg_mean - s2.background_cd_m2) < 1.0,
         f"the test process gets the scale and puts the background at "
         f"{s2.background_cd_m2:g} cd/m2 on it ({bg_mean:.2f})")
+# 18 Dec 2026: the no-eye-tracker tests: the same test, the + only, no gaze check.
+win.f_test.setCurrentText("Block 2 only, no eye tracker")
+j = win.job()
+require(win.test == "block2" and win.no_tracker and j["test"] == "block2"
+        and j["no_eye_tracker"] and j["settings"]["fixation_monitoring"] == "none",
+        "'Block 2 only, no eye tracker': test block2, fixation check none in the job")
+win.f_test.setCurrentText("Blocks 1 + 2, no eye tracker")
+require(win.test == "both" and win.job()["settings"]["fixation_monitoring"] == "none",
+        "'Blocks 1 + 2, no eye tracker': test both, no fixation check")
+win.f_test.setCurrentText("Block 1")
+require(win.test == "block1" and not win.no_tracker, "back to Block 1: eye tracker as set")
 win.scale_id = None
 win._refresh()
 
