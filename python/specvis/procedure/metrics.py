@@ -2,7 +2,8 @@
 metric, stored in the log and shown with the map").
 
 Read back from a run folder's own files, so old runs get them too. :func:`write_metrics`
-saves them as ``metrics.csv`` in the folder (key, label, value, note).
+saves them as ``metrics.csv`` and a plain ``results.txt`` in the folder (Blocks 2/3 also
+``frequency_log.csv``: requested and real flicker rate, trial by trial).
 
 Block 1 (catch trials)
     TP = strong catch patch, pressed.     FN = strong catch patch, not pressed.
@@ -112,8 +113,45 @@ def run_metrics(folder) -> List[Dict[str, str]]:
     return []
 
 
+def answers_by_frequency(rows: List[dict]) -> List[Dict[str, str]]:
+    """Blocks 2/3: per frequency, how many answers were right / wrong / missing (the
+    counted trials) and the median real flicker rate."""
+    out = []
+    hzs = sorted({r.get("requested_hz") for r in rows if r.get("requested_hz")},
+                 key=lambda v: _num(v) or 0)
+    for hz in hzs:
+        rs = [r for r in rows if r.get("requested_hz") == hz
+              and str(r.get("counts", "1")) in ("1", "1.0")]
+        right = sum(r.get("outcome") == "right" for r in rs)
+        wrong = sum(r.get("outcome") == "wrong" for r in rs)
+        real = sorted(x for x in (_num(r.get("real_hz")) for r in rs) if x is not None)
+        out.append(dict(hz=f"{_num(hz):g}", trials=str(len(rs)), right=str(right),
+                        wrong=str(wrong), no_answer=str(len(rs) - right - wrong),
+                        real=f"{real[len(real) // 2]:.2f}" if real else "-"))
+    return out
+
+
+def write_frequency_log(folder: pathlib.Path, rows: List[dict]) -> Optional[pathlib.Path]:
+    """19 Dec 2026 (Aflah): trial by trial, the requested and the real flicker rate."""
+    if not rows or "requested_hz" not in rows[0]:
+        return None
+    path = folder / "frequency_log.csv"
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["trial", "requested_hz", "real_hz", "off_by_hz", "dropped_frames",
+                    "late_frames", "shown_ms", "note"])
+        for r in rows:
+            req, real = _num(r.get("requested_hz")), _num(r.get("real_hz"))
+            w.writerow([r.get("trial"), r.get("requested_hz"), r.get("real_hz"),
+                        "" if req is None or real is None else f"{real - req:+.3f}",
+                        r.get("dropped_frames"), r.get("late_frames"), r.get("shown_ms"),
+                        r.get("note")])
+    return path
+
+
 def write_metrics(folder) -> Optional[pathlib.Path]:
-    """Save the run's metrics as metrics.csv in its folder (None if there are none)."""
+    """Save the run's metrics as metrics.csv and a plain results.txt in its folder (and,
+    for Blocks 2/3, frequency_log.csv). None if there are none."""
     folder = pathlib.Path(folder)
     ms = run_metrics(folder)
     if not ms:
@@ -123,4 +161,20 @@ def write_metrics(folder) -> Optional[pathlib.Path]:
         w = csv.DictWriter(f, fieldnames=["key", "label", "value", "note"])
         w.writeheader()
         w.writerows(ms)
+    try:
+        meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    rows = _read_trials(folder)
+    lines = [f"{folder.name}", f"{meta.get('kind', 'perimetry')}, started {meta.get('started', '?')}",
+             ""]
+    lines += [f"{m['label']:<24} {m['value']}" + (f"   ({m['note']})" if m["note"] else "")
+              for m in ms]
+    if meta.get("kind") == "flicker":
+        lines += ["", "Answers per frequency (counted trials):",
+                  f"{'Hz':>5} {'trials':>7} {'right':>6} {'wrong':>6} {'none':>5} {'real Hz':>8}"]
+        lines += [f"{a['hz']:>5} {a['trials']:>7} {a['right']:>6} {a['wrong']:>6} "
+                  f"{a['no_answer']:>5} {a['real']:>8}" for a in answers_by_frequency(rows)]
+        write_frequency_log(folder, rows)
+    (folder / "results.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

@@ -121,7 +121,7 @@ from ..threshold.zest import ZestLocationThreshold, ZestSettings
 from .block2 import (ANSWER_KEYS, BLIND_SPOT, HORIZONTAL, NOT_SEEN, ORIENTATION_DEG,
                      THRESHOLD, VERTICAL, Block2Settings, Place, _pct, _write_csv,
                      load_block1, patch_differences, settings_from_block1)
-from .fixation import (FIX_NONE, FixationMonitor, LiveFixation, gaze_offset_now, judge_patch,
+from .fixation import (FIX_NONE, FIX_TRACKER, FixationMonitor, LiveFixation, gaze_offset_now, judge_patch,
                        monitor_for)
 from .perimetry import (background_for, default_calibration, eye_lost_text, flat_field_info,
                         run_perimetry)
@@ -263,6 +263,10 @@ class FlickerSettings(Block2Settings):
     #: this far from it, or the eye is not tracked, the operator is told (the head may have
     #: moved): SPACE = go on, R = check again, C = calibrate again. 0 = no check.
     break_gaze_check_deg: float = 1.5
+    #: 19 Dec 2026 (Aflah): when this block follows another in the same session (Blocks
+    #: 1 + 2, 1 + 2 + 3), calibrate the eye tracker again at its start: the person rested
+    #: and moved during the pause. False = only the 1 s gaze check.
+    recalibrate_between_blocks: bool = True
     zest_slope: float = 3.5
     zest_lapse: float = 0.03
     zest_blind_prob: float = 0.8
@@ -1098,6 +1102,13 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             except RuntimeError as e:
                 raise SessionError(f"Eye tracker: {e}")
             monitor_started = True
+        # 19 Dec 2026 (Aflah): a block after another one in the same session calibrates
+        # again first (the person rested), before its instructions and practice.
+        recal_first = (not setup.get("gaze_check") and watching
+                       and settings.recalibrate_between_blocks and monitor is not None
+                       and settings.fixation_monitoring == FIX_TRACKER)
+        if recal_first:
+            recalibrate()
         if show_instructions:
             est = estimate(settings, len(places))
             lines = "\n".join(
@@ -1115,14 +1126,14 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 + (f"CONTINUING a stopped run: {len(rows)} trials already done, "
                    f"{sum(1 for t in tracks if not t.loc.finished())} staircases left.\n"
                    if rows else "")
-                + f"Cover the {'left' if settings.eye == 'R' else 'right'} eye.\n\n"
+                + f"Cover the {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye.\n\n"
                 "SPACE = go on")
             screen_key(task_text(settings) + "\n\nPress SPACE to "
                        + ("start the practice." if settings.practice_trials and not rows
                           else "start."))
             if settings.practice_trials and not rows:
                 practice()
-        if not setup.get("gaze_check"):
+        if not setup.get("gaze_check") and not recal_first:
             check_after_break("start of the block")      # after the pause between blocks
         last_place = None
         p_catch = settings.catch_used / (1.0 + settings.catch_used)
@@ -1134,7 +1145,9 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             if done and settings.break_every and done % settings.break_every == 0:
                 left = sum(1 for t in tracks if not t.loc.finished())
                 screen_key(f"Short break.  {done} trials done, {left} of {len(tracks)} "
-                           "staircases still going.\n\nPress SPACE to go on.")
+                           "staircases still going.\n\nRest your eye and blink.\n"
+                           f"Keep your {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye "
+                           "covered.\n\nPress SPACE to go on.")
                 check_after_break(f"break after {done} trials")
             if p_catch > 0 and rng.random() < p_catch:
                 one(None, rng.choice(settings.frequencies))
@@ -1445,7 +1458,7 @@ def results_text(outcome: FlickerOutcome) -> str:
                "(screen too slow; see trials.csv note WRONG_RATE)"
                if outcome.counts.get("wrong_rate") else "Flicker speed: right in every train"),
               (f"PAUSED {outcome.counts['eye_lost_pauses']} time(s): the eye was not seen "
-               f"for {outcome.settings.eye_lost_pause_s:g} s (asleep?)"
+               f"for {outcome.settings.eye_lost_pause_s:g} s (eye closed or out of view)"
                if outcome.counts.get("eye_lost_pauses") else "No pauses for a lost eye")
               + (f"\nPAUSED {outcome.counts['look_away_pauses']} time(s): the eye was off "
                  f"the + for {outcome.settings.eye_lost_pause_s:g} s"

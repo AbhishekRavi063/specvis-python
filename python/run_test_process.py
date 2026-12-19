@@ -65,8 +65,9 @@ PAUSE_TEXT = ("Part 1 finished. Well done.\n\nShort break: rest your eyes, stay 
 
 FLICKER_PAUSE_TEXT = ("Part 1 finished. Well done.\n\nShort break: rest your eyes, stay "
                       "in the chin rest.\n\nNext: THE FLICKER TEST. Flickering stripes;\n"
-                      "if you see them, say which way they go\n(LEFT arrow = horizontal,  "
-                      "UP arrow = vertical).\nIf you see nothing, do not press.\n\n"
+                      "when the  +  turns GREEN, say which way they went\n(LEFT arrow = "
+                      "horizontal,  UP arrow = vertical).\nAlways answer: if you saw nothing, "
+                      "just guess.\n\n"
                       "Press SPACE when ready.")
 BLOCK2_KINDS = ("classic", "flicker")
 
@@ -76,8 +77,9 @@ def flicker_pause_text(block: int, done: str) -> str:
     which = "30 and 40 Hz" if block == 2 else "6, 10 and 20 Hz"
     return (f"{done} finished. Well done.\n\nShort break: rest your eyes, stay in the "
             f"chin rest.\n\nNext: BLOCK {block}, THE FLICKER TEST ({which}).\n"
-            "Flickering stripes; if you see them, say which way they go\n(LEFT arrow = "
-            "horizontal,  UP arrow = vertical).\nIf you see nothing, do not press.\n\n"
+            "Flickering stripes; when the  +  turns GREEN, say which way they went\n"
+            "(LEFT arrow = horizontal,  UP arrow = vertical).\nAlways answer: if you saw "
+            "nothing, just guess.\n\n"
             "Press SPACE when ready.  (ESCAPE = stop here; what is done is saved.)")
 
 CHECK_BOX_MM = 100.0

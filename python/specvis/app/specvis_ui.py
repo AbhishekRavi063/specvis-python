@@ -2429,13 +2429,9 @@ class SpecvisWindow(QMainWindow):
         return float(v["spatial_frequency_cpd"])
 
     def block2_settings(self) -> None:
-        names = list(BLOCK2_KINDS)
-        current = next(k for k, v in BLOCK2_KINDS.items() if v == self.block2_kind)
-        name, ok = QInputDialog.getItem(self, "Block 2", "Which Block 2?", names,
-                                        names.index(current), False)
-        if not ok:
-            return
-        kind = BLOCK2_KINDS[name]
+        # 19 Dec 2026 (Aflah): the old stripes test is no longer offered here (the flicker
+        # Block 2 only). Its code stays, for old runs and the tests.
+        kind = "flicker"
         old_kind, self.block2_kind = self.block2_kind, kind
         hz, source = self.known_refresh()
         n, where = self.block2_places()
@@ -3104,10 +3100,14 @@ class SpecvisWindow(QMainWindow):
         self.f_eye.setCurrentIndex(1 if eye == "R" else 0)
         self.block1_choice = None
         self.continue_choice = None
+        # 19 Dec 2026 (Aflah): do not start straight away: go to Step 3 so the operator
+        # loads / checks this eye's settings (Steps 3 and 4), then START.
+        new = "LEFT" if eye == "R" else "RIGHT"
         QMessageBox.information(self, "Other eye",
-                                f"Cover the {'RIGHT' if eye == 'R' else 'LEFT'} eye, "
-                                "then press OK to start.")
-        self.start_test()
+                                f"{new} eye chosen. Check Steps 3 and 4 for this eye, then "
+                                f"press START. (Cover the {'RIGHT' if eye == 'R' else 'LEFT'} "
+                                "eye.)")
+        self._go(2)
 
     def show_block2_results(self, folder: pathlib.Path) -> None:
         choice = Block2ResultsDialog(self, folder, self.settings.eye).exec()

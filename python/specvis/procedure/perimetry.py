@@ -829,9 +829,10 @@ def eye_lost_text(seconds: float, go_key: str, stop_key: str) -> str:
     """The operator's screen when the eye has not been seen for ``seconds`` (16 Dec 2026,
     Aflah: the person may fall asleep). Shared by Blocks 1, 2 and 3."""
     return (f"PAUSED: the eye has not been seen for {seconds:g} s.\n\n"
-            f"Is the person asleep, or out of the eye tracker's view?\n"
-            f"Wake them gently and check the head position, then press "
-            f"{go_key.upper()} to go on   ({stop_key.upper()} stops and saves).")
+            "Take a short rest if you need one.\n"
+            "Then put your chin back on the chin rest, open your eye wide,\n"
+            "and look at the  +  again.\n\n"
+            f"Press {go_key.upper()} to go on   ({stop_key.upper()} stops and saves).")
 
 
 def binomial_p_at_least(k: int, n: int, p: float = 0.5) -> float:
@@ -1631,7 +1632,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
         tol = settings.fixation_tolerance_deg
         while True:
             key = backend.show_screen(
-                "Fixation window check.\n\nKeep the other eye covered.\n"
+                f"Fixation window check.\n\nKeep your {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye covered.\n"
                 "A dot will move slowly away from the  +  in 4 directions.\n"
                 "Follow the dot with your eye each time.\n\n"
                 f"Press {seen_key.upper()} to start   ({abort_key.upper()} stops).",
@@ -1731,8 +1732,9 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
             attempt += 1
             if do_cal:
                 key = backend.show_screen(
-                    "Eye tracker calibration.\n\nKeep the patch ON the other eye (only the "
-                    "tested eye is calibrated), chin on the chin rest.\n"
+                    f"Eye tracker calibration.\n\nKeep the patch ON your {other} eye (only "
+                    f"your {'RIGHT' if settings.eye == 'R' else 'LEFT'} eye is calibrated), "
+                    "chin on the chin rest.\n"
                     "A target will appear in 5 places. Look at its centre each time "
                     "until it moves.\n\n"
                     + ("Glasses: tilt the frame slightly forward if the tracker loses the "
@@ -1766,7 +1768,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 return
             while True:
                 key = backend.show_screen(
-                    f"Now cover your {other} eye.\n\nThe target will appear 5 more times. "
+                    f"Keep your {other} eye covered.\n\nThe target will appear 5 more times. "
                     "Look at its centre each time.\n\n"
                     f"Press {seen_key.upper()} to start   ({abort_key.upper()} stops).",
                     keys=[seen_key, abort_key])
@@ -1917,7 +1919,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                                   "lightgreen" if good else "orange"))
             if d is None:
                 line = ("The tested eye is not found: sit with the chin on the chin rest, "
-                        "look at the screen (patch on the other eye).")
+                        f"look at the screen (patch on the {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye).")
             else:
                 line = (f"Distance {d / 10:.1f} cm  (set {set_mm / 10:.1f} cm)  -  " +
                         ("good" if dist_ok else
@@ -1952,13 +1954,13 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                     line += ("  (the eyes are near the top or bottom of the tracker's "
                              "view: tracking may drop out)")
             key = backend.show_status(
-                ("Position the head: the tested eye inside the circle (patch on the "
-                 "other eye).\n" if vertical else
-                 "Position the head: the tested eye at the circle's middle height "
-                 "(patch on the other eye).\n"
+                (f"Position the head: the {'RIGHT' if settings.eye == 'R' else 'LEFT'} eye inside the circle (patch on the "
+                 f"{'LEFT' if settings.eye == 'R' else 'RIGHT'} eye).\n" if vertical else
+                 f"Position the head: the {'RIGHT' if settings.eye == 'R' else 'LEFT'} eye at the circle's middle height "
+                 f"(patch on the {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye).\n"
                  if settings.head_check_height else
-                 "Position the head: the tested eye between the circle's sides (patch "
-                 "on the other eye).\n") + line +
+                 f"Position the head: the {'RIGHT' if settings.eye == 'R' else 'LEFT'} eye between the circle's sides (patch "
+                 f"on the {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye).\n") + line +
                 f"\n\n{seen_key.upper()} = continue   {abort_key.upper()} = stop",
                 marks, 100.0, keys=[seen_key, abort_key])
             last_d = d if d is not None else last_d
@@ -3110,7 +3112,7 @@ def run_perimetry(settings: PerimetrySettings, backend: StimulusBackend,
                 key = backend.show_screen(
                     f"Short break.  {done} of {len(points)} points finished.\n\n"
                     "Rest your eye and blink.\n"
-                    "Keep the other eye covered.\n\n"
+                    f"Keep your {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye covered.\n\n"
                     f"Press {seen_key.upper()} to continue.",
                     keys=[seen_key, abort_key])
                 if key == abort_key:
@@ -3331,7 +3333,7 @@ def results_text(outcome: PerimetryOutcome, offer_keys: bool = False) -> str:
                      "fixation for this eye")
     if outcome.counts.get("eye_lost_pauses"):
         lines.append(f"PAUSED {outcome.counts['eye_lost_pauses']} time(s): the eye was not seen for "
-                     f"{s.eye_lost_pause_s:g} s (asleep?)")
+                     f"{s.eye_lost_pause_s:g} s (eye closed or out of view)")
     lines.append(describe_flat_field(outcome.flat_field))
     if outcome.valid:
         lines.append("SESSION VALID")
