@@ -1608,19 +1608,11 @@ class FreqcheckDialog(QDialog):
         v = fc.app_settings(values)
         form = QFormLayout(self)
         self.trials = _ispin(1, 100, v["trials_per_spot"])
-        self.control = QCheckBox("Also test the same place on the seeing side (control)")
-        self.control.setChecked(bool(v["control_side"]))
-        self.half = QCheckBox("Also show static at half contrast")
-        self.half.setChecked(bool(v["static_half"]))
-        self.db = _spin(0.0, 20.0, v["above_threshold_db"], 1.0, 1, "dB")
         self.map = QCheckBox("Find the blind spot with the moving spot first")
         self.map.setChecked(bool(v["map_blind_spot"]))
         self.breaks = _ispin(0, 1000, v["break_every"])
         self.practice = _ispin(0, 50, v["practice_trials"])
-        form.addRow("Trials per foveal spot (blind spot, control: x4)", self.trials)
-        form.addRow("Contrast near the + above the Block 1 threshold", self.db)
-        form.addRow(self.control)
-        form.addRow(self.half)
+        form.addRow("Trials per spot and frequency", self.trials)
         form.addRow(self.map)
         form.addRow("Break every (trials, 0 = none)", self.breaks)
         form.addRow("Practice trials (0 = none)", self.practice)
@@ -1628,14 +1620,12 @@ class FreqcheckDialog(QDialog):
         form.addRow(self.info)
         for w in (self.trials, self.breaks):
             w.valueChanged.connect(self._update)
-        for w in (self.control, self.half, self.map):
-            w.toggled.connect(self._update)
+        self.map.toggled.connect(self._update)
         form.addRow(_button("OK", self.accept))
         self._update()
 
     def values(self) -> dict:
-        return dict(trials_per_spot=self.trials.value(), control_side=self.control.isChecked(),
-                    static_half=self.half.isChecked(), above_threshold_db=self.db.value(),
+        return dict(trials_per_spot=self.trials.value(),
                     map_blind_spot=self.map.isChecked(), break_every=self.breaks.value(),
                     practice_trials=self.practice.value())
 
@@ -1646,7 +1636,7 @@ class FreqcheckDialog(QDialog):
 def freqcheck_text(values: dict) -> str:
     s = fc.freqcheck_settings(values)
     return (f"{s.trials_total()} trials, about {s.minutes():.0f} min per eye; "
-            f"6, 10, 20, 30, 40 Hz, static{', static half' if s.static_half else ''}; "
+            "8 grid spots (4 near the +, 4 near the blind spot); 6, 10, 20, 30, 40 Hz, static; "
             f"{s.train_ms:g} ms patch, forced choice")
 
 
@@ -1668,10 +1658,10 @@ class FreqcheckResultsWidget(QWidget):
         v.addWidget(QLabel("<b style='font-size:17px'>Freqcheck"
                            + (" - STOPPED EARLY" if meta.get("aborted") else "")
                            + f"</b> &nbsp; blind spot: {m.get('status', 'not reached')}, {safe}"))
-        cols = ["area", "condition", "right", "trials", "right_pct", "ci_low", "ci_high",
+        cols = ["area", "spots", "condition", "right", "trials", "right_pct", "ci_low", "ci_high",
                 "p_vs_50"]
         t = QTableWidget(len(rows), len(cols))
-        t.setHorizontalHeaderLabels(["Area", "Condition", "Right", "Trials", "% right",
+        t.setHorizontalHeaderLabels(["Area", "Spots", "Condition", "Right", "Trials", "% right",
                                      "95 % low", "95 % high", "p vs 50 %"])
         for i, r in enumerate(rows):
             for j, c in enumerate(cols):

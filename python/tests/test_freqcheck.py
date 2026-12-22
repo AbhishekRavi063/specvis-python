@@ -1,5 +1,5 @@
-"""Freqcheck (22 Dec 2026): 200 ms forced choice at fixed contrast, 6/10/20/30/40 Hz and
-static, near the +, at the person's own blind spot and at its mirror place. Through the
+"""Freqcheck (22 Dec 2026): 200 ms forced choice at each spot's Block 1 threshold,
+6/10/20/30/40 Hz and static, at 4 grid spots near the + and 4 near the blind spot. Through the
 app's stimulus process against a simulated person with an oval blind spot."""
 
 from __future__ import annotations
@@ -108,12 +108,16 @@ def block1(root: pathlib.Path, contrast=0.05) -> str:
     with open(d / "summary.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["x_deg", "y_deg", "valid", "threshold_contrast", "category"])
-        for x in (-9, -3, 3, 9):
+        for x in (-21, -15, -9, -3, 3, 9, 15, 21):
             for y in (-9, -3, 3, 9):
-                w.writerow([x, y, True, contrast if abs(x) == abs(y) == 3 else 0.3, "seen"])
+                if (x, y) in ((15, -3), (15, 3)):
+                    continue                            # Block 1 leaves these two out
+                c = (contrast + 0.01 * (x > 0) if abs(x) == abs(y) == 3 else 0.3)
+                w.writerow([x, y, True, c, "seen"])
     (d / "session.json").write_text(json.dumps(dict(
         settings=dict(eye="R", screen_width_mm=MM, viewing_distance_mm=DIST,
                       spatial_frequency_cpd=4.0, diameter_degrees=2.0),
+        blind_spot_grid_points_dropped=[[15, -3], [15, 3]],
         blind_spot=dict(used_xy=[15.5, -1.5]))), encoding="utf-8")
     return str(d)
 
@@ -159,31 +163,38 @@ with tempfile.TemporaryDirectory() as tmp:
     require([c["shown"] for c in m["checks"]] == [20, 20] and m["safe"],
             "checked with 20 patches before the test and halfway, seen 0 times")
     n = collections.Counter((r["place"], r["condition"]) for r in rows)
-    require(len(rows) == 7 * 24 and len(n) == 42
-            and set(n.values()) == {2, 8}, "7 conditions x (4 spots x 2 + 8 + 8) trials")
-    first = collections.Counter((r["kind"], r["condition"]) for r in rows[:84])
-    require(set(first.values()) == {4}, "the first half holds every condition equally often")
-    pos = {r["place"]: (float(r["x_deg"]), float(r["y_deg"])) for r in rows}
-    require(pos["blind spot"] == (cx, cy) and pos["control"] == (-cx, cy),
-            "patches at the mapped centre and mirrored")
-    by = {r["condition"]: r for r in rows if r["kind"] == "fovea"}
-    require(abs(float(by["6 Hz"]["contrast"]) - 0.05 * 10 ** 0.4) < 1e-3
-            and len({by[c]["contrast"] for c in by if c != "static half"}) == 1,
-            f"fovea at the Block 1 threshold + 4 dB ({by['6 Hz']['contrast']}), all alike")
-    require(abs(float(by["static half"]["contrast"]) * 2 - float(by["static"]["contrast"]))
-            < 1e-4, "static half = half the contrast")
+    require(len(rows) == 96 and len(n) == 48 and set(n.values()) == {2},
+            "8 grid spots x 6 conditions x 2 trials")
+    require(len({(r["place"], r["condition"]) for r in rows[:48]}) == 48,
+            "the first half holds every spot and condition once")
+    area = {r["place"]: r["kind"] for r in rows}
+    require(area == {"(+3, +3)": "fovea", "(-3, +3)": "fovea", "(-3, -3)": "fovea",
+                     "(+3, -3)": "fovea", "(+15, -3)": "blind spot",
+                     "(+21, -3)": "beside blind spot", "(+15, +3)": "beside blind spot",
+                     "(+15, -9)": "beside blind spot"}, f"the spots and areas: {area}")
+    cs = collections.defaultdict(set)
+    for r in rows:
+        cs[r["place"]].add(round(float(r["contrast"]), 3))
+    top = max(max(v) for v in cs.values())
+    require(cs["(+3, +3)"] == {0.06} and cs["(-3, -3)"] == {0.05} and cs["(+21, -3)"] == {0.3},
+            "each spot at its own Block 1 threshold, unchanged, the same for all conditions")
+    require(cs["(+15, -3)"] == cs["(+15, +3)"] == {top} and top > 0.9,
+            f"spots Block 1 left out: the strongest contrast ({top})")
+    require({c["condition"] for c in rows} == {"6 Hz", "10 Hz", "20 Hz", "30 Hz", "40 Hz",
+                                               "static"}, "one static, no half contrast")
     ks = {r["condition"]: int(r["frames_per_state"]) for r in rows}
     require([ks[c] for c in ("6 Hz", "10 Hz", "20 Hz", "30 Hz", "40 Hz")] == [20, 12, 6, 4, 3]
             and all(r["train_frames"] == "48" for r in rows), "right frames, 48 = 200 ms")
-    require({t[2] for t in p.patches if t[3] == 48} == {1}, "static is one steady picture")
+    require({t[2] for t in p.patches if t[3] == 48} == {1} and len(p.patches) == 98, "static is one steady picture")
     require(all(r["real_hz"] == "" and r["shown_hz"] == "0.0" for r in rows
                 if r["condition"].startswith("static")), "static has no flicker rate")
     summ = {(r["area"], r["condition"]): r for r in read(folder / "summary.csv")}
-    require(len(summ) == 21 and summ["fovea", "30 Hz"]["right_pct"] == "100.0"
-            and summ["control", "30 Hz"]["trials"] == "8", "summary per area and condition")
+    require(len(summ) == 18 and summ["fovea", "30 Hz"]["right_pct"] == "100.0"
+            and summ["beside blind spot", "30 Hz"]["trials"] == "6"
+            and len(read(folder / "by_place.csv")) == 48, "summary per area and per spot")
     inside = [r for r in rows if r["kind"] == "blind spot"]
     right = sum(r["outcome"] == "right" for r in inside)
-    require(14 <= right <= 42, f"blind spot near guessing ({right}/{len(inside)})")
+    require(len(inside) == 12 and 1 <= right <= 11, f"blind spot near guessing ({right}/{len(inside)})")
     require((folder / "curve.png").exists() and "NO EYE TRACKER" in "".join(p.all_screens)
             and any("No eye tracker" in x for x in meta["honest_limits"]),
             "curve drawn; the missing eye tracker is said and saved")
@@ -220,10 +231,13 @@ s = fc.freqcheck_settings(None, fixation_tolerance_deg=3.0)
 plan = fc.FreqcheckPlan(s)
 tol = {k: plan.tolerance(fc.fl.Track(fc.Place(k, 0, 0, k), 6.0, None, "", 1.0))
        for k in fc.AREAS}
-require(tol == {"fovea": 3.0, "blind spot": 1.0, "control": 3.0}, f"gaze limits {tol}")
-require(s.trials_total() == 1260 and fc.freqcheck_settings(
-    dict(control_side=False, static_half=False)).trials_total() == 720,
-    "1260 trials in full, 720 in the shortest version")
+require(tol == {"fovea": 3.0, "blind spot": 1.0, "beside blind spot": 1.0}, f"gaze limits {tol}")
+require(s.trials_total() == 720 and s.minutes() < 30,
+        f"720 trials, about {s.minutes():.0f} min")
+with tempfile.TemporaryDirectory() as tmp:
+    s = fc.freqcheck_settings(None, block1_folder=block1(pathlib.Path(tmp)))
+    kinds = [p.kind for p in s.places((17.9, 0.0), (5.0, 5.0))]
+    require("blind spot" not in kinds and len(kinds) == 8, "a map no grid spot fits in: none inside")
 
 with tempfile.TemporaryDirectory() as tmp:
     folder1 = block1(pathlib.Path(tmp))
@@ -244,8 +258,8 @@ with tempfile.TemporaryDirectory() as tmp:
         fixation_monitor=Gaze(lambda n: (0.0, 0.0)))
     off = collections.Counter(r["kind"] for r in out.rows if not r["counts"])
     good = [r for r in out.rows if r["counts"]]
-    require(set(off) == {"blind spot"} and len(good) == 168 and len(out.rows) > 168,
-            f"2 deg off the +: only blind-spot trials are thrown away and shown again ({off})")
+    require(off and "fovea" not in off and len(good) == 96 and len(out.rows) > 96,
+            f"2 deg off the +: only trials near the blind spot are thrown away and shown again ({off})")
 
 with tempfile.TemporaryDirectory() as tmp:
     block1(pathlib.Path(tmp))
@@ -290,13 +304,13 @@ with tempfile.TemporaryDirectory() as tmp:
     win._show_test()
     require(win.f_test.currentText() == "Freqcheck, with eye tracker", "the choice stays shown")
     require(win.b_block2.text().startswith("Freqcheck") and win.b_continue.isHidden()
-            and "1260 trials" in win.f_summary.toPlainText(), "its own settings button and text")
+            and "720 trials" in win.f_summary.toPlainText(), "its own settings button and text")
     d = ui.FreqcheckDialog(win, win.freqcheck)
     d.trials.setValue(3)
-    d.control.setChecked(False)
+    d.map.setChecked(False)
     win.freqcheck = fc.app_settings(d.values())
     require(win.job()["freqcheck"]["trials_per_spot"] == 3
-            and win._block2_saved()["freqcheck"]["control_side"] is False, "choices are kept")
+            and win._block2_saved()["freqcheck"]["map_blind_spot"] is False, "choices are kept")
     win.f_test.setCurrentText("Block 2 only")
     require(win.b_block2.text().startswith("Block 2") and win.job()["test"] == "block2"
             and win.job()["settings"]["fixation_monitoring"] == "none",
@@ -304,7 +318,7 @@ with tempfile.TemporaryDirectory() as tmp:
     block1(root / "x")
     _, _, folder = run(Person(), root / "x", map_blind_spot=False)
     shown = ui.block2_results_widget(folder)
-    require(shown.table.rowCount() == 21, "results are shown")
+    require(shown.table.rowCount() == 18, "results are shown")
 
 print("ALL OK" if ok else "FAILED")
 sys.exit(0 if ok else 1)
