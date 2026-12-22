@@ -106,6 +106,7 @@ import random
 import statistics
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from ..core.flatfield import NO_FLAT_FIELD, describe as describe_flat_field
@@ -492,6 +493,7 @@ class Track:
     next_orientation: str
     start_contrast: float
     presentations: int = 0
+    label: str = ""         # the condition's name when it is not just the frequency
 
 
 def _category(track: Track, aborted: bool) -> str:
@@ -591,9 +593,11 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 rng: Optional[random.Random] = None, show_instructions: bool = True,
                 fixation_monitor: Optional[FixationMonitor] = None,
                 resume_rows: Optional[List[dict]] = None,
-                continued_from: str = "") -> FlickerOutcome:
+                continued_from: str = "", plan=None) -> FlickerOutcome:
     """``resume_rows``: the trials.csv rows of a stopped run with the same settings (see
-    :func:`continue_settings`); their answers are replayed into the staircases first."""
+    :func:`continue_settings`); their answers are replayed into the staircases first.
+    ``plan``: another test's own trials on this engine (freqcheck.FreqcheckPlan); None =
+    Blocks 2 and 3."""
     settings = settings_from_block1(settings)
     settings.validate(backend.refresh_hz or None)
     rng = rng or random.Random()
@@ -622,7 +626,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             settings.fixation_monitoring != FIX_NONE or not settings.block1_folder):
         if settings.block1_folder:
             key = backend.show_screen(
-                f"Block {settings.block}: the flicker test.\n\nFirst a short eye-tracker check "
+                f"{plan.name if plan else f'Block {settings.block}: the flicker test'}.\n\nFirst a short eye-tracker check "
                 "(look at the targets), then the flickering stripes.\n\nPress SPACE to "
                 "go on.", keys=["space", abort_key])
             if key == abort_key:
@@ -677,14 +681,17 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
     rates = rate_table(settings, refresh)
     k_of = {r["requested_hz"]: r["frames_per_state"] for r in rates}
     total_frames = max(1, round(settings.train_ms / 1000.0 * refresh))
+    if plan:
+        rates.append(plan.static_row(total_frames))
+        k_of[0.0] = total_frames
     mean_luminance, _ = background_for(ps, calibration)
     top = min(1.0, calibration.max_achievable_contrast(mean_luminance))
     floor = min(top, max(0.001, minimum_renderable_contrast(calibration, mean_luminance)))
     contrast_range = dict(strongest_contrast=round(top, 4), faintest_contrast=round(floor, 5),
                           strongest_db=round(to_db(top), 2), faintest_db=round(to_db(floor), 2))
     sigma = settings.diameter_degrees / 6.0
-    tracks: List[Track] = []
-    for pl in places:
+    tracks: List[Track] = plan.make_tracks(places, top, floor, rng) if plan else []
+    for pl in () if plan else places:
         start = (min(pl.contrast, top) if settings.start_from_block1 and pl.contrast > 0
                  else top)
         for f in settings.frequencies:
@@ -918,7 +925,8 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             contrast = track.loc.next_level()
             tex = textures(track.place, orientation, contrast)
             t_on = time.perf_counter()
-            report = backend.present_train(tex, k, total_frames, fixation=fixation,
+            report = backend.present_train(tex if hz else tex[:1], k, total_frames,
+                                           fixation=fixation,
                                            response_keys=answer_keys + [abort_key])
             t_off = time.perf_counter()
             if any(key == abort_key for key, _ in report.keys):
@@ -931,7 +939,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             # TextStim, 30 Hz ran at ~22 Hz while shown_hz still said 30).
             med = timing["median_frame_ms"]
             timing["real_hz"] = (round(shown_hz(k, 1000.0 / med, settings.flicker), 2)
-                                 if med and med > 0 else "")
+                                 if hz and med and med > 0 else "")
             monitor.patch_shown(t_on, t_off)
             if checking:
                 seen = any(g is not None for g in monitor.between(t_on, t_off))
@@ -973,11 +981,13 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             notes.append("EYE_LOST_PAUSE")      # the block paused in this trial
         if forced and not answer and not catch:
             notes.append("NO_ANSWER")           # counted as a wrong guess
-        row = dict(trial=len(rows) + 1, part=part, method=settings.method,
+        row = dict(trial=len(rows) + 1, part=part,
+                   method="constant stimuli (forced choice)" if plan else settings.method,
                    ms_from_start=int((time.perf_counter() - t0) * 1000),
-                   condition=rate_label(hz), requested_hz=hz,
-                   shown_hz=round(shown_hz(k, refresh, settings.flicker), 3),
-                   flicker=settings.flicker, frames_per_state=k,
+                   condition=(track.label if track and track.label else rate_label(hz)),
+                   requested_hz=hz,
+                   shown_hz=round(shown_hz(k, refresh, settings.flicker), 3) if hz else 0.0,
+                   flicker=settings.flicker if hz else "static", frames_per_state=k,
                    place=CATCH if catch else track.place.name,
                    kind=CATCH if catch else track.place.kind,
                    x_deg="" if catch else track.place.x_deg,
@@ -1008,6 +1018,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             rate["in_a_row"] = 0
         if watching and not catch:
             ok, worst, frac = judge_patch(monitor.between(t_on, t_off),
+                                          plan.tolerance(track) if plan else
                                           settings.fixation_tolerance_deg,
                                           max_out_frac=settings.fixation_max_out_frac)
             row.update(gaze_max_deg="" if math.isnan(worst) else round(worst, 2),
@@ -1093,6 +1104,17 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 wait(settings.resume_delay_ms)
                 return
 
+    ctx = SimpleNamespace(
+        backend=backend, monitor=monitor, watching=watching, to_px=to_px, fixation=fixation,
+        refresh=refresh, calibration=calibration, mean_luminance=mean_luminance, ppd=ppd_x,
+        textures=textures, k_of=k_of, total_frames=total_frames, rng=rng, wait=wait,
+        screen_key=screen_key, abort_key=abort_key, setup=setup,
+        fits=lambda x, y, r_deg: (
+            abs(d * math.tan(math.radians(x))) + d * math.radians(r_deg)
+            <= settings.screen_width_mm / 2
+            and abs(d * math.tan(math.radians(y))) + d * math.radians(r_deg)
+            <= height_mm / 2)) if plan else None
+
     part = 1 + max((int(r.get("part") or 1) for r in rows), default=0)
     monitor_started = False
     try:
@@ -1118,6 +1140,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 + ("" if r["exact"] else f"  NOT EXACT ({r['off_by_hz']:+g})")
                 for r in rates)
             screen_key(
+                plan.operator_text(refresh, rates) if plan else
                 f"For the operator. Flicker perimetry ({settings.flicker}), screen "
                 f"{refresh:.2f} Hz:\n\n{lines}\n\n{len(places)} spots x "
                 f"{len(settings.frequencies)} frequencies = {len(tracks)} staircases, "
@@ -1128,11 +1151,16 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                    if rows else "")
                 + f"Cover the {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye.\n\n"
                 "SPACE = go on")
-            screen_key(task_text(settings) + "\n\nPress SPACE to "
+            if plan:
+                plan.before_trials(ctx, tracks)
+            screen_key((plan.task_text() if plan else task_text(settings))
+                       + "\n\nPress SPACE to "
                        + ("start the practice." if settings.practice_trials and not rows
                           else "start."))
             if settings.practice_trials and not rows:
                 practice()
+        elif plan:
+            plan.before_trials(ctx, tracks)
         if not setup.get("gaze_check") and not recal_first:
             check_after_break("start of the block")      # after the pause between blocks
         last_place = None
@@ -1141,11 +1169,15 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
             open_tracks = [t for t in tracks if not t.loc.finished()]
             if not open_tracks:
                 break
+            if plan:
+                plan.between(ctx, tracks)
             done = counts["trials"] + counts["catch"]
             if done and settings.break_every and done % settings.break_every == 0:
                 left = sum(1 for t in tracks if not t.loc.finished())
-                screen_key(f"Short break.  {done} trials done, {left} of {len(tracks)} "
-                           "staircases still going.\n\nRest your eye and blink.\n"
+                screen_key(f"Short break.  {done} trials done, "
+                           + (f"{sum(t.loc.n - len(t.loc.answers) for t in open_tracks)} left."
+                              if plan else f"{left} of {len(tracks)} staircases still going.")
+                           + "\n\nRest your eye and blink.\n"
                            f"Keep your {'LEFT' if settings.eye == 'R' else 'RIGHT'} eye "
                            "covered.\n\nPress SPACE to go on.")
                 check_after_break(f"break after {done} trials")
@@ -1153,7 +1185,7 @@ def run_flicker(settings: FlickerSettings, backend: StimulusBackend,
                 one(None, rng.choice(settings.frequencies))
                 continue
             choice = [t for t in open_tracks if t.place.name != last_place] or open_tracks
-            track = rng.choice(choice)
+            track = plan.choose(open_tracks, rng) if plan else rng.choice(choice)
             last_place = track.place.name
             one(track, 0.0)
             if rate["in_a_row"] >= RATE_STOP_AFTER and not rate["accepted"]:

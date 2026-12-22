@@ -59,6 +59,7 @@ from ..procedure.perimetry import (APP_EXTENTS, CENTRAL, EXTENT_NAMES, EXTENTS, 
 from ..procedure.fixation import FIX_BLIND_SPOT, FIX_MOUSE, FIX_NONE, FIX_TRACKER
 from ..procedure import block2 as b2
 from ..procedure import flicker as fl
+from ..procedure import freqcheck as fc
 from ..procedure import metrics as run_metrics
 from ..procedure.session import SessionError
 from ..procedure.prior_table import PriorTable, build_prior_table
@@ -1192,11 +1193,14 @@ TESTS = {"Block 1": "block1", "Blocks 1 + 2": "both",
          "Blocks 1 + 2 + 3": "all", "Block 2 only": "block2",
          "Block 3 only": "block3"}
 #: Tests that run on an earlier Block 1 run (no perimetry now).
-ONLY_TESTS = ("block2", "block3")
+ONLY_TESTS = ("block2", "block3", "freqcheck")
 #: 18 Dec 2026 (lab): the same tests without the eye tracker, to try things out. The +
 #: is shown; no gaze check, calibration, red + or eye pauses. Not for the study.
 NO_TRACKER_TESTS = {"Block 2 only, no eye tracker": "block2",
                     "Blocks 1 + 2, no eye tracker": "both"}
+#: The other way round: always with the eye tracker, whatever Step 4 says. Freqcheck's
+#: blind-spot answers mean nothing unless the eye is known to be on the +.
+TRACKER_TESTS = {"Freqcheck, with eye tracker": "freqcheck"}
 
 
 def test_label(test: str, no_tracker: bool = False) -> str:
@@ -1205,7 +1209,7 @@ def test_label(test: str, no_tracker: bool = False) -> str:
         for k, v in NO_TRACKER_TESTS.items():
             if v == test:
                 return k
-    return next(k for k, v in TESTS.items() if v == test)
+    return next(k for k, v in {**TESTS, **TRACKER_TESTS}.items() if v == test)
 
 
 class Block2Dialog(QDialog):
@@ -1590,7 +1594,99 @@ def block2_results_widget(folder: pathlib.Path) -> QWidget:
         kind = None
     if kind == "flicker":
         return FlickerResultsWidget(pathlib.Path(folder))
+    if kind == "freqcheck":
+        return FreqcheckResultsWidget(pathlib.Path(folder))
     return Block2ResultsWidget(pathlib.Path(folder))
+
+
+class FreqcheckDialog(QDialog):
+    """Freqcheck's own choices (freqcheck.APP_FIELDS)."""
+
+    def __init__(self, parent, values: dict):
+        super().__init__(parent)
+        self.setWindowTitle("Freqcheck settings")
+        v = fc.app_settings(values)
+        form = QFormLayout(self)
+        self.trials = _ispin(1, 100, v["trials_per_spot"])
+        self.control = QCheckBox("Also test the same place on the seeing side (control)")
+        self.control.setChecked(bool(v["control_side"]))
+        self.half = QCheckBox("Also show static at half contrast")
+        self.half.setChecked(bool(v["static_half"]))
+        self.db = _spin(0.0, 20.0, v["above_threshold_db"], 1.0, 1, "dB")
+        self.map = QCheckBox("Find the blind spot with the moving spot first")
+        self.map.setChecked(bool(v["map_blind_spot"]))
+        self.breaks = _ispin(0, 1000, v["break_every"])
+        self.practice = _ispin(0, 50, v["practice_trials"])
+        form.addRow("Trials per foveal spot (blind spot, control: x4)", self.trials)
+        form.addRow("Contrast near the + above the Block 1 threshold", self.db)
+        form.addRow(self.control)
+        form.addRow(self.half)
+        form.addRow(self.map)
+        form.addRow("Break every (trials, 0 = none)", self.breaks)
+        form.addRow("Practice trials (0 = none)", self.practice)
+        self.info = _label("")
+        form.addRow(self.info)
+        for w in (self.trials, self.breaks):
+            w.valueChanged.connect(self._update)
+        for w in (self.control, self.half, self.map):
+            w.toggled.connect(self._update)
+        form.addRow(_button("OK", self.accept))
+        self._update()
+
+    def values(self) -> dict:
+        return dict(trials_per_spot=self.trials.value(), control_side=self.control.isChecked(),
+                    static_half=self.half.isChecked(), above_threshold_db=self.db.value(),
+                    map_blind_spot=self.map.isChecked(), break_every=self.breaks.value(),
+                    practice_trials=self.practice.value())
+
+    def _update(self, *_) -> None:
+        self.info.setText(freqcheck_text(self.values()))
+
+
+def freqcheck_text(values: dict) -> str:
+    s = fc.freqcheck_settings(values)
+    return (f"{s.trials_total()} trials, about {s.minutes():.0f} min per eye; "
+            f"6, 10, 20, 30, 40 Hz, static{', static half' if s.static_half else ''}; "
+            f"{s.train_ms:g} ms patch, forced choice")
+
+
+class FreqcheckResultsWidget(QWidget):
+    """Freqcheck: % right per frequency and area, the curve, and the blind-spot check."""
+
+    def __init__(self, folder: pathlib.Path):
+        super().__init__()
+        v = QVBoxLayout(self)
+        try:
+            with open(folder / "summary.csv", newline="", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            v.addWidget(_label(f"Freqcheck results could not be read: {e}"))
+            return
+        m = (meta.get("setup") or {}).get("blind_spot_mapping") or {}
+        safe = {True: "check passed", False: "CHECK NOT PASSED"}.get(m.get("safe"), "not checked")
+        v.addWidget(QLabel("<b style='font-size:17px'>Freqcheck"
+                           + (" - STOPPED EARLY" if meta.get("aborted") else "")
+                           + f"</b> &nbsp; blind spot: {m.get('status', 'not reached')}, {safe}"))
+        cols = ["area", "condition", "right", "trials", "right_pct", "ci_low", "ci_high",
+                "p_vs_50"]
+        t = QTableWidget(len(rows), len(cols))
+        t.setHorizontalHeaderLabels(["Area", "Condition", "Right", "Trials", "% right",
+                                     "95 % low", "95 % high", "p vs 50 %"])
+        for i, r in enumerate(rows):
+            for j, c in enumerate(cols):
+                t.setItem(i, j, QTableWidgetItem(str(r.get(c, ""))))
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table = t
+        h = QHBoxLayout()
+        h.addWidget(t, 1)
+        h.addWidget(FitImage(folder / "curve.png", "(no curve: no counted trials)"), 1)
+        v.addLayout(h, 1)
+        v.addWidget(_label("50 % = guessing. One person's best frequency can be chance: "
+                           "choose from the group average.", "small"))
+        v.addWidget(_button("Open Freqcheck folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(folder)))))
 
 
 class Block2ResultsWidget(QWidget):
@@ -1641,7 +1737,8 @@ class Block2ResultsDialog(QDialog):
 
     def __init__(self, parent, folder: pathlib.Path, eye: str, offer_next: bool = True):
         super().__init__(parent)
-        self.setWindowTitle(f"Block 2 results - {folder.name}")
+        self.setWindowTitle(f"{'Freqcheck' if folder.parent.name == 'freqcheck' else 'Block 2'}"
+                            f" results - {folder.name}")
         self.resize(1150, 700)
         v = QVBoxLayout(self)
         self.results = block2_results_widget(folder)
@@ -1706,6 +1803,7 @@ class SpecvisWindow(QMainWindow):
         #: Which Block 2: "flicker" (the new design, default) or "classic" (stripes test).
         self.block2_kind = "flicker"
         self.flicker = fl.app_defaults()
+        self.freqcheck = fc.app_settings(None)
         #: A stopped flicker Block 2/3 folder to continue (None = a fresh run).
         self.continue_choice: Optional[str] = None
         #: "Block 2 only": a Block 1 run chosen by hand (None = the latest finished one).
@@ -2262,12 +2360,15 @@ class SpecvisWindow(QMainWindow):
             box.addItems(KEYS)
             bl.addLayout(_row([_lab(name, 170, 40, 18), box], spacing=10))
         self.f_test = _fixed(QComboBox(), 250, 40)
-        self.f_test.addItems(list(TESTS) + list(NO_TRACKER_TESTS))
+        self.f_test.addItems(list(TESTS) + list(NO_TRACKER_TESTS) + list(TRACKER_TESTS))
         self.f_test.setToolTip("Block 1: the perimetry only.  Blocks 1 + 2 + 3: one session, "
                                "the setup once, then flicker Block 2 (30, 40 Hz) and Block 3 "
                                "(6, 10, 20 Hz) on the map just measured.  Block 2 only / "
                                "Block 3 only: that block on this person's latest finished "
-                               "Block 1 run for this eye (also to redo a block).  '..., no eye "
+                               "Block 1 run for this eye (also to redo a block).  Freqcheck: "
+                               "which flicker frequencies work best (200 ms patches near the "
+                               "+ and at the blind spot), on a finished Block 1 run, always "
+                               "with the eye tracker.  '..., no eye "
                                "tracker': the same with the + but no gaze check (to try "
                                "things out; not for the study).")
         self.f_test.currentIndexChanged.connect(self._read_test)
@@ -2347,9 +2448,17 @@ class SpecvisWindow(QMainWindow):
             return
         label = self.f_test.currentText()
         self.no_tracker = label in NO_TRACKER_TESTS
-        self.test = NO_TRACKER_TESTS[label] if self.no_tracker else TESTS[label]
+        self.test = {**TESTS, **NO_TRACKER_TESTS, **TRACKER_TESTS}[label]
         self.continue_choice = None
         self._refresh()
+
+    def fixation_check(self) -> str:
+        """The fixation check this test will use: Step 4's, unless the test sets its own."""
+        if self.no_tracker:
+            return FIX_NONE                         # the + only, no gaze check
+        if self.test in TRACKER_TESTS.values():
+            return FIX_TRACKER
+        return self.settings.fixation_monitoring
 
     def _show_test(self) -> None:
         self._loading = True
@@ -2424,6 +2533,8 @@ class SpecvisWindow(QMainWindow):
         return bool(self.block2.get("blind_spot", True))
 
     def _b2_sf(self) -> float:
+        if self.test == "freqcheck":
+            return self.settings.spatial_frequency_cpd
         v = fl.app_settings(self.flicker) if self.block2_kind == "flicker" \
             else b2.app_settings(self.block2)
         return float(v["spatial_frequency_cpd"])
@@ -2431,6 +2542,12 @@ class SpecvisWindow(QMainWindow):
     def block2_settings(self) -> None:
         # 19 Dec 2026 (Aflah): the old stripes test is no longer offered here (the flicker
         # Block 2 only). Its code stays, for old runs and the tests.
+        if self.test == "freqcheck":
+            d = FreqcheckDialog(self, self.freqcheck)
+            if d.exec():
+                self.freqcheck = fc.app_settings(d.values())
+                self._refresh()
+            return
         kind = "flicker"
         old_kind, self.block2_kind = self.block2_kind, kind
         hz, source = self.known_refresh()
@@ -2483,6 +2600,8 @@ class SpecvisWindow(QMainWindow):
         self._refresh()
 
     def block2_text(self) -> str:
+        if self.test == "freqcheck":
+            return freqcheck_text(self.freqcheck)
         if self.block2_kind == "flicker":
             f = fl.app_settings(self.flicker)
             b2s = " / ".join(f"{x:g}" for x in f["frequencies"])
@@ -2649,7 +2768,7 @@ class SpecvisWindow(QMainWindow):
             p = fit_problem(self.settings, w, h)
             if p:
                 out.append("Step 2: " + p)
-        if (self.settings.fixation_monitoring == FIX_TRACKER
+        if (FIX_TRACKER in (self.settings.fixation_monitoring, self.fixation_check())
                 and not 500.0 <= self.settings.viewing_distance_mm <= 800.0):
             out.append("Step 2: the eye tracker (Tobii Pro Fusion) works only 50-80 cm from the "
                        "eye; the viewing distance is "
@@ -2661,13 +2780,17 @@ class SpecvisWindow(QMainWindow):
             out.append(str(e))
         if self.test != "block1":
             try:
-                if self.block2_kind == "flicker":
+                if self.test == "freqcheck":
+                    fc.freqcheck_settings(self.freqcheck, block1_folder="later").validate()
+                elif self.block2_kind == "flicker":
                     fl.flicker_settings(self.flicker).validate()
                 else:
                     b2.block2_settings(self.block2).validate()
             except (SessionError, TypeError, ValueError) as e:
-                out.append(f"Block 2 settings: {e}")
-            if self.block2_kind == "flicker" and self.current_flat_field() is None:
+                out.append(f"{'Freqcheck' if self.test == 'freqcheck' else 'Block 2'} "
+                           f"settings: {e}")
+            if ((self.block2_kind == "flicker" or self.test == "freqcheck")
+                    and self.current_flat_field() is None):
                 out.append(fl.FLAT_FIELD_NEEDED)
             if self.test in ("block3", "all") and self.block2_kind != "flicker":
                 out.append("Block 3 exists only with the flicker test: choose it in "
@@ -2683,7 +2806,8 @@ class SpecvisWindow(QMainWindow):
                     out.append(f"Continue: {e}")
             elif (self.test in ONLY_TESTS and self.patient is not None
                     and self.block1_run() is None):
-                out.append(f"Block 2/3 only: no finished Block 1 run for {self.patient.id}, "
+                out.append(f"{'Freqcheck' if self.test == 'freqcheck' else 'Block 2/3 only'}: "
+                           f"no finished Block 1 run for {self.patient.id}, "
                            f"{self.settings.eye} eye. Run Block 1 first, or choose a Block 1 "
                            "run (Step 4).")
         return out
@@ -2810,7 +2934,7 @@ class SpecvisWindow(QMainWindow):
             + (", dithered" if s.dithering else ""),
             f"Stimuli            {EXTENT_NAMES.get(s.extent, s.extent)}: {len(kept)} tested",
             f"Fixation           {s.fixation_colour} +, check: "
-            + ("none (no eye tracker test)" if self.no_tracker else s.fixation_monitoring),
+            + ("none (no eye tracker test)" if self.no_tracker else self.fixation_check()),
             f"Keys               {s.answer_key} / {s.pause_key} / {s.cancel_key}",
             f"Procedure          {strategy_label(s)}, pilot mode "
             f"{'ON' if s.pilot_mode else 'off'}, practice trials {s.practice_trials}",
@@ -2843,7 +2967,9 @@ class SpecvisWindow(QMainWindow):
         # Threshold starts from its own growth pattern: pilot mode does nothing there).
         self.b_block2.setVisible(blk2)
         self.b_block1_run.setVisible(self.test in ONLY_TESTS)
-        self.b_continue.setVisible(blk2)
+        self.b_block2.setText("Freqcheck settings…" if self.test == "freqcheck"
+                              else "Block 2 settings…")
+        self.b_continue.setVisible(blk2 and self.test != "freqcheck")
         pilot_used = self.settings.strategy != FULL_THRESHOLD and self.test not in ONLY_TESTS
         self.f_pilot.setVisible(pilot_used)
         self.l_pilot.setVisible(pilot_used)
@@ -2932,13 +3058,15 @@ class SpecvisWindow(QMainWindow):
         self.block2 = b2.app_settings(preset.block2)
         self.block2_kind = block2_kind_of(preset.block2)
         self.flicker = fl.app_settings((preset.block2 or {}).get("flicker"))
+        self.freqcheck = fc.app_settings((preset.block2 or {}).get("freqcheck"))
         self._show_test()
 
     def _block2_saved(self) -> dict:
         """Block 2 as presets and the last-used file keep it: the stripes test's settings,
         plus "kind" and the flicker test's settings."""
         return dict(b2.app_settings(self.block2), kind=self.block2_kind,
-                    flicker=fl.app_settings(self.flicker))
+                    flicker=fl.app_settings(self.flicker),
+                    freqcheck=fc.app_settings(self.freqcheck))
 
     def build_table(self) -> None:
         summaries = sorted(self.perimetry_dir.glob("*/summary.csv"))
@@ -2960,8 +3088,7 @@ class SpecvisWindow(QMainWindow):
 
     def job(self) -> dict:
         d = settings_to_dict(self.settings)
-        if self.no_tracker:
-            d["fixation_monitoring"] = FIX_NONE     # the + only, no gaze check
+        d["fixation_monitoring"] = self.fixation_check()
         d["participant_id"] = self.patient.id if self.patient else "unknown"
         d["correction"] = self.patient.correction_for(self.settings.eye) if self.patient else {}
         scale = self.current_scale()
@@ -2973,6 +3100,7 @@ class SpecvisWindow(QMainWindow):
                 "test": self.test, "no_eye_tracker": self.no_tracker,
                 "block2": b2.app_settings(self.block2),
                 "block2_kind": self.block2_kind, "flicker": fl.app_settings(self.flicker),
+                "freqcheck": fc.app_settings(self.freqcheck),
                 "block1_folder": (self.block1_choice or "") if self.test in ONLY_TESTS else "",
                 "continue_folder": (self.continue_choice or "")
                 if self.test in ONLY_TESTS else ""}
@@ -3007,7 +3135,7 @@ class SpecvisWindow(QMainWindow):
         self._save_last()
         job_path = self._write_job()
         what = {"block1": "Block 1", "both": "Block 1 + Block 2", "block2": "Block 2",
-                "block3": "Block 3", "all": "Blocks 1 + 2 + 3"}[self.test]
+                "block3": "Block 3", "freqcheck": "Freqcheck", "all": "Blocks 1 + 2 + 3"}[self.test]
         if self.no_tracker:
             what += " (no eye tracker)"
         if self.continue_choice:
@@ -3069,7 +3197,9 @@ class SpecvisWindow(QMainWindow):
                              "mapped. Use 'Continue stopped block' to go on later.")
         note = "\n".join(notes)
         if "folder" not in result:                    # Block 2 or 3 only
-            folder = b3_folder or b2_folder
+            folder = result.get("freqcheck_folder") or b3_folder or b2_folder
+            if result.get("freqcheck_aborted"):
+                note = "Freqcheck was stopped early: what was done is saved."
             if not folder:
                 self.status.setText("The block ended without a result (see the log).")
                 return

@@ -22,6 +22,8 @@ on with that stopped flicker run, with its own settings, into a new folder.
 ``JOB.json`` holds ``{"settings": {...}, "screen": 0, "fullscreen": true}``, the chosen
 luminance ``"scale"`` and, when chosen in Step 2, a ``"flat_field"`` map (screen evenness
 correction; absent or null = off, nothing drawn differently).
+``"freqcheck"`` = the frequency check of freqcheck.py (22 Dec) on a finished Block 1 run;
+its choices are in ``"freqcheck"`` and it saves in the folder "freqcheck".
 The result file holds ``{"folder": ..., "valid": ...}`` (Block 1) and/or
 ``{"block2_folder": ..., "block2_valid": ..., "block2_aborted": ...}`` (and the same
 with ``block3_``), or
@@ -55,7 +57,7 @@ from specvis.procedure.session import SessionError  # noqa: E402
 from specvis.procedure.fixation import FIX_MOUSE, FIX_NONE, FIX_TRACKER, monitor_for  # noqa: E402
 from specvis.procedure.flicker import unique_dir  # noqa: E402
 
-TESTS = ("block1", "both", "block2", "block3", "all")
+TESTS = ("block1", "both", "block2", "block3", "all", "freqcheck")
 #: Tests that need the flicker kind (Block 3 exists only there).
 FLICKER_ONLY = ("block3", "all")
 PAUSE_TEXT = ("Part 1 finished. Well done.\n\nShort break: rest your eyes, stay in the "
@@ -287,6 +289,9 @@ def run_job(job: dict, backend, result_path: pathlib.Path, table=None,
                               "run by hand.")
             block1_folder = str(found)
 
+    if test == "freqcheck":
+        return run_freqcheck_job(job, backend, settings, calibration, block1_folder, result,
+                                 finish, refuse, block2_dir, rng, show_instructions, monitor)
     if kind == "flicker":
         return run_flicker_blocks(job, backend, settings, calibration, block1_folder, test,
                                   result, finish, refuse, block2_dir, rng, show_instructions,
@@ -341,6 +346,44 @@ def flicker_from_job(job: dict, settings, calibration, block1_folder: str, setup
         fixation_tolerance_deg=settings.fixation_tolerance_deg,
         fixation_max_out_frac=settings.fixation_break_max_out_frac,
         block1_folder=block1_folder, setup=setup)
+
+
+def run_freqcheck_job(job, backend, settings, calibration, block1_folder, result, finish,
+                      refuse, block2_dir, rng, show_instructions, monitor) -> int:
+    """Freqcheck on a finished Block 1 run; saves next to the Block 2 folder."""
+    from specvis.procedure import freqcheck as fc
+    mean, _ = background_for(settings, calibration)
+    fix = settings.fixation_monitoring
+    print(f"Freqcheck on the Block 1 run {block1_folder}", flush=True)
+    try:
+        fs = fc.freqcheck_settings(
+            job.get("freqcheck"), participant_id=settings.participant_id, eye=settings.eye,
+            screen_width_mm=settings.screen_width_mm,
+            screen_height_mm=settings.screen_height_mm,
+            viewing_distance_mm=settings.viewing_distance_mm,
+            background_cd_m2=(settings.background_cd_m2 if settings.background_cd_m2 > 0
+                              else mean),
+            diameter_degrees=settings.diameter_degrees,
+            spatial_frequency_cpd=settings.spatial_frequency_cpd,
+            fixation_monitoring=fix if fix in (FIX_TRACKER, FIX_MOUSE) else FIX_NONE,
+            fixation_tolerance_deg=settings.fixation_tolerance_deg,
+            fixation_max_out_frac=settings.fixation_break_max_out_frac,
+            block1_folder=block1_folder)
+        outcome = fc.run_freqcheck(fs, backend, calibration=calibration, rng=rng,
+                                   show_instructions=show_instructions,
+                                   fixation_monitor=monitor)
+    except SessionError as error:
+        return refuse(str(error))
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    folder = fc.write_outputs(
+        outcome, unique_dir(block2_dir.with_name("freqcheck")
+                            / f"{fs.participant_id}_{outcome.settings.eye}_{stamp}"),
+        extra=dict(started_from="app, mode freqcheck"))
+    print(f"saved {folder}", flush=True)
+    result.update(freqcheck_folder=str(folder), freqcheck_aborted=outcome.aborted)
+    finish()
+    backend.show_screen(fc.results_text(outcome) + "\n\nPress SPACE to go back to the app.")
+    return 0
 
 
 def flicker_dir(block2_dir: pathlib.Path, block: int) -> pathlib.Path:
